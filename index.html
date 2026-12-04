@@ -1,0 +1,291 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172b3b">
+  <title>CERS HMBP Site Map Maker</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="workspace">
+    <div id="completion-banner" class="completion-banner" role="status" hidden>
+      All 10 HSC § 25505(a)(2) Requirements Complete — Ready to Export!
+    </div>
+    <div id="completion-fireworks" class="completion-fireworks" aria-hidden="true" hidden></div>
+    <aside class="tool-panel left-panel" aria-labelledby="map-tools-title">
+      <header class="panel-heading">
+        <p class="eyebrow">CERS HMBP</p>
+        <h1 id="map-tools-title">Map setup</h1>
+      </header>
+
+      <section class="panel-section" aria-labelledby="address-heading">
+        <h2 id="address-heading">Facility address</h2>
+        <form id="address-form" class="address-form">
+          <div class="address-controls">
+            <label class="sr-only" for="address-search">Search a California address</label>
+            <input id="address-search" name="address" type="search" placeholder="Search a California address" autocomplete="street-address" aria-controls="address-results" aria-expanded="false">
+            <button class="primary-button" type="submit">Find</button>
+          </div>
+          <div id="address-results" class="address-results" role="listbox" aria-label="Matching California addresses" hidden></div>
+        </form>
+        <p id="address-status" class="help-text" role="status" aria-live="polite">Search a California address to center the map and fill Facility Address.</p>
+      </section>
+
+      <section class="panel-section" aria-labelledby="rotation-heading">
+        <h2 id="rotation-heading">Map rotation</h2>
+        <label class="sr-only" for="rotation-slider">Map rotation, in degrees</label>
+        <input id="rotation-slider" class="rotation-slider" type="range" min="0" max="360" value="0" step="1">
+        <div class="button-row rotation-buttons">
+          <button type="button" class="secondary-button" data-rotation="-15">−15°</button>
+          <button type="button" class="secondary-button" data-rotation="15">+15°</button>
+          <button type="button" class="secondary-button" id="reset-north">Reset North</button>
+        </div>
+      </section>
+
+      <section class="panel-section toggle-section" aria-label="Map display options">
+        <label class="toggle-control" for="labels-toggle">
+          <span>
+            <strong>Show Street &amp; Road Labels</strong>
+            <small>Overlay labels on satellite imagery</small>
+          </span>
+          <input id="labels-toggle" type="checkbox">
+          <span class="toggle-track" aria-hidden="true"></span>
+        </label>
+        <label class="toggle-control" for="lock-toggle">
+          <span>
+            <strong>Lock Map View</strong>
+            <small>Disable map movement and rotation</small>
+          </span>
+          <input id="lock-toggle" type="checkbox">
+          <span class="toggle-track" aria-hidden="true"></span>
+        </label>
+      </section>
+
+      <section class="panel-section checklist-section" aria-labelledby="checklist-heading">
+        <div class="section-title-row checklist-title-row">
+          <h2 id="checklist-heading">HSC 25505(a)(2)</h2>
+          <span id="checklist-count" class="progress-count">1 / 10</span>
+        </div>
+        <span id="checklist-completion-badge" class="checklist-completion-badge" hidden>10/10 COMPLETE!</span>
+        <p class="help-text checklist-help">Track what is shown on your site map.</p>
+        <h3 class="checklist-group-title">Required</h3>
+        <ul id="required-checklist" class="checklist">
+          <li><label><input type="checkbox" data-item="north" checked disabled><span>North orientation</span></label></li>
+          <li><label><input type="checkbox" data-item="streets"><span>Adjacent streets</span></label></li>
+          <li><label><input type="checkbox" data-item="access"><span>Access and exit points</span></label></li>
+          <li><label><input type="checkbox" data-item="staging"><span>Evacuation staging areas</span></label></li>
+          <li><label><input type="checkbox" data-item="hazmat"><span>Hazardous material handling and storage areas</span></label></li>
+          <li><label><input type="checkbox" data-item="equipment"><span>Emergency response equipment</span></label></li>
+        </ul>
+        <h3 class="checklist-group-title conditional-heading">Conditional · If Present</h3>
+        <ul id="conditional-checklist" class="checklist">
+          <li class="conditional-checklist-item">
+            <label><input type="checkbox" data-item="loading"><span>Loading areas</span></label>
+            <button type="button" class="not-present-button" data-not-present="loading" aria-pressed="false">Not Present</button>
+          </li>
+          <li class="conditional-checklist-item">
+            <label><input type="checkbox" data-item="roads"><span>Internal roads</span></label>
+            <button type="button" class="not-present-button" data-not-present="roads" aria-pressed="false">Not Present</button>
+          </li>
+          <li class="conditional-checklist-item">
+            <label><input type="checkbox" data-item="drains"><span>Storm and sewer drains</span></label>
+            <button type="button" class="not-present-button" data-not-present="drains" aria-pressed="false">Not Present</button>
+          </li>
+          <li class="conditional-checklist-item">
+            <label><input type="checkbox" data-item="shutoffs"><span>Emergency shutoffs</span></label>
+            <button type="button" class="not-present-button" data-not-present="shutoffs" aria-pressed="false">Not Present</button>
+          </li>
+        </ul>
+      </section>
+    </aside>
+
+    <section class="sheet-stage" aria-label="Live site map blueprint preview">
+      <article id="blueprint-sheet" class="blueprint-sheet">
+        <header class="sheet-header">
+          <h2>SITE MAP</h2>
+        </header>
+
+        <section class="map-section" aria-label="Site map">
+          <div class="map-frame">
+            <div id="map" role="application" aria-label="Satellite site map" tabindex="0">
+            </div>
+            <div id="lock-badge" class="lock-badge" hidden>Map view locked</div>
+            <div id="north-arrow" class="north-arrow" aria-label="North">
+              <span id="north-arrow-needle">
+                <span class="north-letter">N</span>
+                <svg viewBox="0 0 32 48" aria-hidden="true">
+                  <path class="arrow-shadow" d="M16 2 29 38 16 31 3 38Z"></path>
+                  <path class="arrow-light" d="M16 2 16 31 3 38Z"></path>
+                  <path class="arrow-dark" d="M16 2 29 38 16 31Z"></path>
+                </svg>
+              </span>
+            </div>
+          </div>
+        </section>
+
+        <section class="legend-box" aria-labelledby="legend-heading">
+          <h3 id="legend-heading">KEY / LEGEND</h3>
+          <p id="legend-placeholder">Symbols and zones placed on the map will appear here automatically</p>
+          <div id="legend-entries" class="legend-entries" hidden></div>
+        </section>
+
+        <footer class="title-block" aria-label="Blueprint title block">
+          <div class="title-block-heading">FACILITY INFORMATION</div>
+          <div class="title-grid">
+            <label class="title-field facility-field">
+              <span>Facility Name</span>
+              <input id="facility-name" type="text" autocomplete="organization" aria-label="Facility Name">
+            </label>
+            <label class="title-field cers-field">
+              <span>CERS ID</span>
+              <input id="cers-id" type="text" inputmode="numeric" maxlength="9" aria-label="CERS ID">
+            </label>
+            <label class="title-field address-field">
+              <span>Facility Address</span>
+              <input id="facility-address" type="text" autocomplete="street-address" aria-label="Facility Address">
+            </label>
+            <label class="title-field date-field">
+              <span>Map Date</span>
+              <input id="map-date" type="date" lang="en-US" aria-label="Map Date">
+            </label>
+            <label class="title-field preparer-field">
+              <span>Preparer</span>
+              <input id="preparer" type="text" autocomplete="name" aria-label="Preparer">
+            </label>
+          </div>
+        </footer>
+      </article>
+    </section>
+
+    <aside class="tool-panel right-panel" aria-labelledby="project-tools-title">
+      <header class="panel-heading">
+        <p class="eyebrow">SITE MAP MAKER</p>
+        <h1 id="project-tools-title">Map elements</h1>
+        <p class="help-text">Build your facility map with the HSC 25505(a)(2) items.</p>
+      </header>
+
+      <section class="panel-section phase-placeholder" aria-labelledby="markers-heading">
+        <h2 id="markers-heading">Draggable Markers</h2>
+        <label class="icon-size-control" for="marker-size">
+          <span>Icon Size</span>
+          <input id="marker-size" type="range" min="40" max="140" value="75" step="5">
+          <output id="marker-size-value" for="marker-size">75%</output>
+        </label>
+        <p class="palette-help">Drag a marker onto the map or use + to place it at map center.</p>
+        <div id="marker-palette" class="marker-palette">
+          <div class="palette-item">
+            <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="access" aria-label="Drag Access / Exit Point marker onto map">Access / Exit Point</button>
+            <div class="counter-control">
+              <button type="button" data-marker-remove="access" aria-label="Remove last Access / Exit Point" disabled>−</button>
+              <span data-marker-count="access">0</span>
+              <button type="button" data-marker-add="access" aria-label="Add Access / Exit Point">+</button>
+            </div>
+          </div>
+          <div class="palette-item">
+            <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="equipment" aria-label="Drag Emergency Response Equipment marker onto map">Emergency Response Equipment</button>
+            <div class="counter-control">
+              <button type="button" data-marker-remove="equipment" aria-label="Remove last Emergency Response Equipment" disabled>−</button>
+              <span data-marker-count="equipment">0</span>
+              <button type="button" data-marker-add="equipment" aria-label="Add Emergency Response Equipment">+</button>
+            </div>
+          </div>
+          <div class="palette-item">
+            <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="shutoff" aria-label="Drag Emergency Shutoff marker onto map">Emergency Shutoff</button>
+            <div class="counter-control">
+              <button type="button" data-marker-remove="shutoff" aria-label="Remove last Emergency Shutoff" disabled>−</button>
+              <span data-marker-count="shutoff">0</span>
+              <button type="button" data-marker-add="shutoff" aria-label="Add Emergency Shutoff">+</button>
+            </div>
+          </div>
+          <div class="palette-item">
+            <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="stormDrain" aria-label="Drag Storm Drain marker onto map">Storm Drain</button>
+            <div class="counter-control">
+              <button type="button" data-marker-remove="stormDrain" aria-label="Remove last Storm Drain" disabled>−</button>
+              <span data-marker-count="stormDrain">0</span>
+              <button type="button" data-marker-add="stormDrain" aria-label="Add Storm Drain">+</button>
+            </div>
+          </div>
+          <div class="palette-item">
+            <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="sewerDrain" aria-label="Drag Sewer Drain marker onto map">Sewer Drain</button>
+            <div class="counter-control">
+              <button type="button" data-marker-remove="sewerDrain" aria-label="Remove last Sewer Drain" disabled>−</button>
+              <span data-marker-count="sewerDrain">0</span>
+              <button type="button" data-marker-add="sewerDrain" aria-label="Add Sewer Drain">+</button>
+            </div>
+          </div>
+          <div class="palette-item">
+            <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="flowArrow" aria-label="Drag Drain Flow Arrow marker onto map">Drain Flow Arrow</button>
+            <div class="counter-control">
+              <button type="button" data-marker-remove="flowArrow" aria-label="Remove last Drain Flow Arrow" disabled>−</button>
+              <span data-marker-count="flowArrow">0</span>
+              <button type="button" data-marker-add="flowArrow" aria-label="Add Drain Flow Arrow">+</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel-section phase-placeholder" aria-labelledby="zones-heading">
+        <h2 id="zones-heading">Zone Tools</h2>
+        <div class="zone-tools">
+          <div class="zone-tool-row">
+            <button type="button" class="tool-button" data-draw-type="hazmatArea">Hazardous Material Handling &amp; Storage Area</button>
+            <button type="button" class="clear-zone-button" data-clear-type="hazmatArea" title="Clear" aria-label="Clear placed Hazardous Material Handling &amp; Storage Area items" disabled>×</button>
+          </div>
+          <div class="zone-tool-row">
+            <button type="button" class="tool-button" data-draw-type="stagingArea">Evacuation Staging Area</button>
+            <button type="button" class="clear-zone-button" data-clear-type="stagingArea" title="Clear" aria-label="Clear placed Evacuation Staging Area items" disabled>×</button>
+          </div>
+          <div class="zone-tool-row">
+            <button type="button" class="tool-button" data-draw-type="loadingArea">Loading Area</button>
+            <button type="button" class="clear-zone-button" data-clear-type="loadingArea" title="Clear" aria-label="Clear placed Loading Area items" disabled>×</button>
+          </div>
+          <div class="zone-tool-row">
+            <button type="button" class="tool-button" data-draw-type="internalRoad">Internal Road</button>
+            <button type="button" class="clear-zone-button" data-clear-type="internalRoad" title="Clear" aria-label="Clear placed Internal Road items" disabled>×</button>
+          </div>
+          <div class="zone-tool-row">
+            <button type="button" class="tool-button" id="add-street-label">Adjacent Street</button>
+            <button type="button" class="clear-zone-button" data-clear-type="adjacentStreet" title="Clear" aria-label="Clear placed Adjacent Street items" disabled>×</button>
+          </div>
+        </div>
+        <p id="drawing-status" class="help-text drawing-status" role="status" aria-live="polite"></p>
+        <div id="drawing-actions" class="drawing-actions" hidden>
+          <button type="button" id="finish-drawing" class="primary-button">Finish Drawing</button>
+          <button type="button" id="cancel-drawing" class="secondary-button">Cancel</button>
+        </div>
+      </section>
+
+      <section class="panel-section project-actions" aria-label="Project actions">
+        <button id="save-project" class="action-button" type="button">Save Progress</button>
+        <button id="load-project" class="action-button" type="button">Load Map</button>
+        <input id="project-file" type="file" accept=".json,application/json" hidden>
+        <button id="export-pdf" class="action-button export-button" type="button">Export Portrait PDF</button>
+        <p id="action-status" class="help-text action-status" role="status" aria-live="polite"></p>
+      </section>
+    </aside>
+  </main>
+
+  <dialog id="compliance-dialog" class="compliance-dialog" aria-labelledby="compliance-heading">
+    <h2 id="compliance-heading">Review site map requirements</h2>
+    <p id="compliance-intro">The following HSC 25505(a)(2) items are not complete:</p>
+    <ul id="compliance-missing-items" class="compliance-missing-items"></ul>
+    <p id="compliance-required-warning" class="compliance-required-warning" hidden>
+      Required items must be shown on the map before PDF export. They cannot be confirmed as absent.
+    </p>
+    <div class="compliance-dialog-actions">
+      <button id="return-to-map" class="secondary-button" type="button">Return to Map</button>
+      <button id="confirm-missing-export" class="primary-button compliance-confirm-button" type="button" hidden>
+        Confirm Missing Conditional Items Do Not Exist &amp; Export
+      </button>
+    </div>
+  </dialog>
+
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://unpkg.com/leaflet-rotate@0.2.8/dist/leaflet-rotate-src.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
