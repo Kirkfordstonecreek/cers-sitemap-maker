@@ -7,6 +7,8 @@
   var PROJECT_VERSION = 1;
 
   var mapElement = document.getElementById("map");
+  var mapSnapshotCanvas = document.getElementById("pdf-map-snapshot");
+  var workspaceElement = document.querySelector(".workspace");
   var addressForm = document.getElementById("address-form");
   var addressSearch = document.getElementById("address-search");
   var addressStatus = document.getElementById("address-status");
@@ -28,6 +30,9 @@
   var complianceMissingItems = document.getElementById("compliance-missing-items");
   var complianceRequiredWarning = document.getElementById("compliance-required-warning");
   var confirmMissingExportButton = document.getElementById("confirm-missing-export");
+  var facilityValidationBanner = document.getElementById("facility-validation-banner");
+  var workspaceStage = document.getElementById("workspace-stage");
+  var workspaceScale = 1;
   var titleInputs = {
     facilityName: document.getElementById("facility-name"),
     cersId: document.getElementById("cers-id"),
@@ -39,6 +44,7 @@
     document.querySelectorAll(".checklist input[data-item]")
   );
   var previousChecklistComplete = 0;
+  var facilityValidationAttempted = false;
   var celebrationTimeout = null;
   var collisionResolutionFrame = 0;
   var editingLabelElement = null;
@@ -81,11 +87,10 @@
     setView: map.setView,
     flyTo: map.flyTo
   };
-  var leaderLinePane = map.createPane("leaderLinePane");
-  leaderLinePane.style.zIndex = "450";
-  leaderLinePane.style.pointerEvents = "none";
-  var leaderLineRenderer = L.canvas({ pane: "leaderLinePane", padding: 0.5 });
-  var polygonLeaderLayers = [];
+  var polygonLeaderOverlay = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  polygonLeaderOverlay.classList.add("polygon-leader-overlay");
+  polygonLeaderOverlay.setAttribute("aria-hidden", "true");
+  mapElement.appendChild(polygonLeaderOverlay);
   var vertexHandlesPane = map.createPane("vertexHandlesPane");
   vertexHandlesPane.style.zIndex = "675";
 
@@ -174,11 +179,11 @@
     shutoffs: false
   };
 
-  L.tileLayer(
+  var imageryLayer = L.tileLayer(
     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
     {
       attribution: "Tiles &copy; Esri",
-      crossOrigin: true,
+      crossOrigin: "anonymous",
       maxNativeZoom: 19,
       maxZoom: 21
     }
@@ -188,7 +193,7 @@
     "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}",
     {
       attribution: "Reference &copy; Esri",
-      crossOrigin: true,
+      crossOrigin: "anonymous",
       maxNativeZoom: 18,
       maxZoom: 21
     }
@@ -204,6 +209,36 @@
   map.whenReady(function () {
     map.invalidateSize();
   });
+
+  function updateWorkspaceScale() {
+    var stageNaturalWidth = workspaceStage.offsetWidth;
+    var scale = Math.min(1, (window.innerWidth - 24) / stageNaturalWidth);
+    if (!Number.isFinite(scale) || scale <= 0) {
+      scale = 0.1;
+    }
+    var workspaceStyle = getComputedStyle(workspaceElement);
+    var paddingLeft = parseFloat(workspaceStyle.paddingLeft) || 0;
+    var paddingRight = parseFloat(workspaceStyle.paddingRight) || 0;
+    var contentWidth = Math.max(
+      1,
+      (document.documentElement.clientWidth || window.innerWidth) - paddingLeft - paddingRight
+    );
+    var naturalStageHeight = workspaceStage.offsetHeight;
+    workspaceScale = scale;
+    workspaceStage.style.transform = "scale(" + scale + ")";
+    workspaceStage.style.marginLeft =
+      ((contentWidth - workspaceStage.offsetWidth) / 2) + "px";
+    workspaceStage.style.marginRight = "0";
+    workspaceStage.style.marginBottom =
+      (naturalStageHeight * (scale - 1)) + "px";
+  }
+
+  window.addEventListener("load", updateWorkspaceScale);
+  window.addEventListener("resize", updateWorkspaceScale);
+  window.addEventListener("orientationchange", updateWorkspaceScale);
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener("resize", updateWorkspaceScale);
+  }
 
   function normalizeBearing(value) {
     var bearing = Number(value);
@@ -226,6 +261,7 @@
     rotationSlider.value = String(Math.round(bearing));
     northArrowNeedle.style.transform = "rotate(" + bearing + "deg)";
     updateFeatureOrientations();
+    updatePolygonLeaderLines();
     scheduleResolveLabelCollisions();
   });
 
@@ -412,6 +448,9 @@
 
     map.flyTo([latitude, longitude], 19);
     titleInputs.facilityAddress.value = formatCaliforniaAddress(candidate) || query;
+    if (facilityValidationAttempted) {
+      updateFacilityValidationState();
+    }
     clearAddressResults();
     addressStatus.textContent = "Map centered on the address. You can edit Facility Address in the title block.";
   }
@@ -599,6 +638,12 @@
     shutoffs: ["shutoff"]
   };
   var NOT_PRESENT_ITEMS = ["loading", "roads", "drains", "shutoffs"];
+  var NOT_PRESENT_LEGEND_LABELS = {
+    loading: "Loading Areas",
+    roads: "Internal Roads",
+    drains: "Storm and Sewer Drains",
+    shutoffs: "Emergency Shutoffs"
+  };
   var LEGEND_ORDER = [
     "access",
     "equipment",
@@ -618,6 +663,7 @@
   var drawingStatus = document.getElementById("drawing-status");
   var legendPlaceholder = document.getElementById("legend-placeholder");
   var legendEntries = document.getElementById("legend-entries");
+  var legendNotPresentTemplate = document.getElementById("legend-not-present-template");
 
   function countFeatures(type) {
     return features.filter(function (feature) {
@@ -734,10 +780,12 @@
     button.addEventListener("click", function () {
       notPresent[key] = !notPresent[key];
       syncChecklistFromFeatures();
+      renderLegend();
     });
   });
 
   function renderLegend() {
+    syncChecklistFromFeatures();
     legendEntries.replaceChildren();
     var shown = 0;
     LEGEND_ORDER.forEach(function (type) {
@@ -804,9 +852,20 @@
       legendEntries.appendChild(entry);
       shown += 1;
     });
-    legendPlaceholder.hidden = shown > 0;
-    legendEntries.hidden = shown === 0;
-    syncChecklistFromFeatures();
+    var absentItems = NOT_PRESENT_ITEMS.filter(function (key) {
+      return notPresent[key];
+    });
+    if (absentItems.length) {
+      var notPresentEntry = legendNotPresentTemplate.content.firstElementChild.cloneNode(true);
+      notPresentEntry.querySelector(".legend-label").textContent =
+        "Not Present (" + absentItems.map(function (key) {
+          return NOT_PRESENT_LEGEND_LABELS[key];
+        }).join(", ") + ")";
+      legendEntries.appendChild(notPresentEntry);
+    }
+    var hasEntries = shown > 0 || absentItems.length > 0;
+    legendPlaceholder.hidden = hasEntries;
+    legendEntries.hidden = !hasEntries;
   }
 
   function escapeHtml(value) {
@@ -916,17 +975,15 @@
     });
   }
 
-  var LABEL_COLLISION_DIRECTIONS = [
-    { name: "bottom", x: 0, y: 1 },
-    { name: "bottom-left", x: -Math.SQRT1_2, y: Math.SQRT1_2 },
-    { name: "bottom-right", x: Math.SQRT1_2, y: Math.SQRT1_2 },
-    { name: "left", x: -1, y: 0 },
-    { name: "right", x: 1, y: 0 },
-    { name: "top", x: 0, y: -1 },
-    { name: "top-left", x: -Math.SQRT1_2, y: -Math.SQRT1_2 },
-    { name: "top-right", x: Math.SQRT1_2, y: -Math.SQRT1_2 }
-  ];
-  var LABEL_COLLISION_RADII = [26, 44, 64, 86];
+  var LABEL_COLLISION_ANGLES = [];
+  for (var labelAngle = 0; labelAngle < 360; labelAngle += 15) {
+    var angleRadians = labelAngle * Math.PI / 180;
+    LABEL_COLLISION_ANGLES.push({
+      degrees: labelAngle,
+      x: Math.cos(angleRadians),
+      y: Math.sin(angleRadians)
+    });
+  }
 
   function overlapArea(first, second) {
     var width = Math.max(0, Math.min(first.right, second.right) - Math.max(first.left, second.left));
@@ -935,6 +992,7 @@
   }
 
   function getPolygonObstacles(mapBounds, excludedFeature) {
+    var scale = mapBounds.width / mapElement.clientWidth || 1;
     return features.filter(function (feature) {
       return feature !== excludedFeature &&
         FEATURE_DEFINITIONS[feature.type].geometry === "polygon";
@@ -945,31 +1003,37 @@
       }
       return {
         bounds: {
-          left: mapBounds.left + bounds.left,
-          right: mapBounds.left + bounds.right,
-          top: mapBounds.top + bounds.top,
-          bottom: mapBounds.top + bounds.bottom
+          left: mapBounds.left + bounds.left * scale,
+          right: mapBounds.left + bounds.right * scale,
+          top: mapBounds.top + bounds.top * scale,
+          bottom: mapBounds.top + bounds.bottom * scale
         },
-        weight: 20
+        points: featureCoordinates(feature).map(function (latlng) {
+          var point = map.latLngToContainerPoint(latlng);
+          return L.point(mapBounds.left + point.x * scale, mapBounds.top + point.y * scale);
+        })
       };
     }).filter(function (obstacle) {
       return obstacle !== null;
     });
   }
 
-  function getElementObstacles(selector, excludedElement) {
+  function getElementObstacles(selector, excludedElement, placedLabels) {
     return Array.prototype.slice.call(mapElement.querySelectorAll(selector))
       .filter(function (element) {
         if (element === excludedElement || getComputedStyle(element).visibility === "hidden") {
           return false;
         }
+        if (placedLabels && element.matches(".marker-note-pill, .zone-tooltip") &&
+            !placedLabels.has(element)) {
+          return false;
+        }
         var bounds = element.getBoundingClientRect();
         return bounds.width > 0 && bounds.height > 0;
       }).map(function (element) {
-        var isPolygonLabel = element.classList.contains("zone-tooltip");
         return {
           bounds: element.getBoundingClientRect(),
-          weight: isPolygonLabel ? 4 : 1
+          weight: element.classList.contains("user-positioned-label") ? 2000000 : 1000000
         };
       });
   }
@@ -979,26 +1043,383 @@
       Math.max(0, bounds.right - mapBounds.right) +
       Math.max(0, mapBounds.top - bounds.top) +
       Math.max(0, bounds.bottom - mapBounds.bottom);
-    var score = overflow ? 100000 + overflow * 100 : 0;
+    var score = overflow ? 1000000 + overflow * 1000 : 0;
     obstacles.forEach(function (obstacle) {
-      score += overlapArea(bounds, obstacle.bounds) * obstacle.weight;
+      var overlap = obstacle.points
+        ? polygonOverlapsBounds(obstacle.points, bounds)
+        : overlapArea(bounds, obstacle.bounds) > 0;
+      if (overlap) {
+        score += obstacle.weight || 1000000;
+      }
     });
     return score;
   }
 
-  function createRadialLabelCandidates(centerX, centerY, width, height, baseCandidate, badgeRadius) {
-    var candidates = [baseCandidate];
-    LABEL_COLLISION_DIRECTIONS.forEach(function (direction) {
-      LABEL_COLLISION_RADII.forEach(function (distance) {
-        var radius = badgeRadius + Math.max(width, height) / 2 + distance;
-        candidates.push({
-          side: direction.name,
-          left: centerX + direction.x * radius - width / 2,
-          top: centerY + direction.y * radius - height / 2
-        });
+  function polygonOverlapsBounds(points, bounds) {
+    var corners = [
+      L.point(bounds.left, bounds.top),
+      L.point(bounds.right, bounds.top),
+      L.point(bounds.right, bounds.bottom),
+      L.point(bounds.left, bounds.bottom)
+    ];
+    if (points.some(function (point) {
+      return point.x >= bounds.left && point.x <= bounds.right &&
+        point.y >= bounds.top && point.y <= bounds.bottom;
+    }) || corners.some(function (point) {
+      return pointInPolygon(point, points);
+    })) {
+      return true;
+    }
+
+    var rectangleEdges = corners.map(function (corner, index) {
+      return [corner, corners[(index + 1) % corners.length]];
+    });
+    return points.some(function (point, index) {
+      var nextPoint = points[(index + 1) % points.length];
+      return rectangleEdges.some(function (edge) {
+        return segmentIntersection(point, nextPoint, edge[0], edge[1]) !== null;
       });
     });
+  }
+
+  function getPolygonRadialExtent(center, direction, points, maxDistance) {
+    var endpoint = L.point(
+      center.x + direction.x * maxDistance,
+      center.y + direction.y * maxDistance
+    );
+    var intersections = [];
+    points.forEach(function (start, index) {
+      var end = points[(index + 1) % points.length];
+      var intersection = segmentIntersection(center, endpoint, start, end);
+      if (intersection && intersection.ratio > 0.000001) {
+        intersections.push(intersection.ratio * maxDistance);
+      }
+    });
+    if (!intersections.length) {
+      return 0;
+    }
+    return pointInPolygon(center, points)
+      ? Math.min.apply(Math, intersections)
+      : Math.max.apply(Math, intersections);
+  }
+
+  function normalizeRadians(angle) {
+    var fullTurn = Math.PI * 2;
+    return ((angle % fullTurn) + fullTurn) % fullTurn;
+  }
+
+  function getMapViewportScale() {
+    var bounds = mapElement.getBoundingClientRect();
+    return mapElement.clientWidth ? bounds.width / mapElement.clientWidth : workspaceScale;
+  }
+
+  function getLabelAnchorPoint(feature, label) {
+    if (FEATURE_DEFINITIONS[feature.type].geometry === "point") {
+      var badge = label.closest(".marker-icon-content").querySelector(".marker-icon-badge");
+      var badgeBounds = badge.getBoundingClientRect();
+      return {
+        x: badgeBounds.left + badgeBounds.width / 2,
+        y: badgeBounds.top + badgeBounds.height / 2
+      };
+    }
+
+    var mapBounds = mapElement.getBoundingClientRect();
+    var viewportScale = getMapViewportScale();
+    var center = map.latLngToContainerPoint(feature.layer.getCenter());
+    return {
+      x: mapBounds.left + center.x * viewportScale,
+      y: mapBounds.top + center.y * viewportScale
+    };
+  }
+
+  function getCustomLabelVector(offset) {
+    var angle = offset.angleRad + normalizeBearing(map.getBearing()) * Math.PI / 180;
+    return {
+      x: Math.cos(angle) * offset.distancePx,
+      y: Math.sin(angle) * offset.distancePx
+    };
+  }
+
+  function getCustomLabelOffsetFromVector(x, y) {
+    return {
+      angleRad: normalizeRadians(
+        Math.atan2(y, x) - normalizeBearing(map.getBearing()) * Math.PI / 180
+      ),
+      distancePx: Math.hypot(x, y)
+    };
+  }
+
+  function getCurrentLabelOffset(feature, label) {
+    var labelBounds = label.getBoundingClientRect();
+    var anchor = getLabelAnchorPoint(feature, label);
+    var viewportScale = getMapViewportScale();
+    return getCustomLabelOffsetFromVector(
+      (labelBounds.left + labelBounds.width / 2 - anchor.x) / viewportScale,
+      (labelBounds.top + labelBounds.height / 2 - anchor.y) / viewportScale
+    );
+  }
+
+  function applyLegacyCustomLabelOffset(feature, label) {
+    var offset = feature.legacyCustomLabelOffset;
+    if (!offset) {
+      return;
+    }
+    if (FEATURE_DEFINITIONS[feature.type].geometry === "point") {
+      var host = label.closest(".marker-icon-content");
+      label.style.left = (host.clientWidth / 2 - label.offsetWidth / 2 + offset.dx) + "px";
+      label.style.top = (42 * markerScale + offset.dy) + "px";
+      label.style.right = "auto";
+      label.style.bottom = "auto";
+      label.style.transform = "none";
+      label.style.translate = "none";
+    } else {
+      label.style.translate = offset.dx + "px " + offset.dy + "px";
+    }
+    feature.customLabelOffset = getCurrentLabelOffset(feature, label);
+    feature.legacyCustomLabelOffset = null;
+  }
+
+  function applyCustomLabelOffset(feature, label, adjustment) {
+    var offset = feature.customLabelOffset;
+    if (!offset) {
+      label.classList.remove("user-positioned-label");
+      return;
+    }
+    adjustment = adjustment || { x: 0, y: 0 };
+    label.classList.add("user-positioned-label");
+    var vector = getCustomLabelVector(offset);
+    var targetX = vector.x + adjustment.x;
+    var targetY = vector.y + adjustment.y;
+    var viewportScale = getMapViewportScale();
+    var anchor = getLabelAnchorPoint(feature, label);
+
+    if (FEATURE_DEFINITIONS[feature.type].geometry === "point") {
+      var host = label.closest(".marker-icon-content");
+      if (!host) {
+        return;
+      }
+      var hostBounds = host.getBoundingClientRect();
+      label.style.left = (
+        (anchor.x + targetX * viewportScale - hostBounds.left) / viewportScale -
+        label.offsetWidth / 2
+      ) + "px";
+      label.style.top = (
+        (anchor.y + targetY * viewportScale - hostBounds.top) / viewportScale -
+        label.offsetHeight / 2
+      ) + "px";
+      label.style.right = "auto";
+      label.style.bottom = "auto";
+      label.style.transform = "none";
+      label.style.translate = "none";
+      return;
+    }
+
+    label.style.translate = "none";
+    var labelBounds = label.getBoundingClientRect();
+    var translationX = (
+      anchor.x + targetX * viewportScale - labelBounds.left - labelBounds.width / 2
+    ) / viewportScale;
+    var translationY = (
+      anchor.y + targetY * viewportScale - labelBounds.top - labelBounds.height / 2
+    ) / viewportScale;
+    label.style.translate = translationX + "px " + translationY + "px";
+  }
+
+  function bindDraggableMapLabel(feature, label) {
+    if (!label || label.dataset.manualPositionBound === "true") {
+      return;
+    }
+    label.dataset.manualPositionBound = "true";
+    label.style.cursor = "grab";
+    var dragState = null;
+    var suppressNextClick = false;
+
+    label.addEventListener("mousedown", function (event) {
+      if (event.button !== 0) {
+        return;
+      }
+      event.stopPropagation();
+      dragState = {
+        startX: event.clientX,
+        startY: event.clientY,
+        initialOffset: getCurrentLabelOffset(feature, label),
+        viewportScale: getMapViewportScale(),
+        moved: false
+      };
+      document.addEventListener("mousemove", onDragMove);
+      document.addEventListener("mouseup", onDragEnd);
+    });
+
+    function onDragMove(event) {
+      if (!dragState) {
+        return;
+      }
+      var deltaX = event.clientX - dragState.startX;
+      var deltaY = event.clientY - dragState.startY;
+      if (!dragState.moved && Math.hypot(deltaX, deltaY) <= 4) {
+        return;
+      }
+      event.preventDefault();
+      event.stopPropagation();
+      dragState.moved = true;
+      label.classList.add("user-label-dragging");
+      var initialVector = getCustomLabelVector(dragState.initialOffset);
+      feature.customLabelOffset = getCustomLabelOffsetFromVector(
+        initialVector.x + deltaX / dragState.viewportScale,
+        initialVector.y + deltaY / dragState.viewportScale
+      );
+      applyCustomLabelOffset(feature, label);
+      if (FEATURE_DEFINITIONS[feature.type].geometry === "polygon") {
+        updatePolygonLeaderLines();
+      }
+    }
+
+    function onDragEnd(event) {
+      if (!dragState) {
+        return;
+      }
+      document.removeEventListener("mousemove", onDragMove);
+      document.removeEventListener("mouseup", onDragEnd);
+      if (dragState.moved) {
+        event.preventDefault();
+        event.stopPropagation();
+        suppressNextClick = true;
+        window.setTimeout(function () {
+          suppressNextClick = false;
+        }, 100);
+        label.classList.remove("user-label-dragging");
+        scheduleResolveLabelCollisions();
+      }
+      dragState = null;
+    }
+
+    label.addEventListener("click", function (event) {
+      L.DomEvent.stop(event);
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      var latlng = FEATURE_DEFINITIONS[feature.type].geometry === "point"
+        ? feature.layer.getLatLng()
+        : feature.layer.getCenter();
+      openFeatureEditor(feature, latlng);
+    });
+  }
+
+  function createRadialLabelCandidates(
+    centerX,
+    centerY,
+    width,
+    height,
+    parentExtent,
+    maxDistance,
+    clearance
+  ) {
+    var candidates = [];
+    var edgeDistances = LABEL_COLLISION_ANGLES.map(function (direction) {
+      return typeof parentExtent === "function" ? parentExtent(direction) : parentExtent;
+    });
+    for (var distance = 0; distance <= maxDistance; distance += 6) {
+      LABEL_COLLISION_ANGLES.forEach(function (direction, angleIndex) {
+        var support = Math.abs(direction.x) * width / 2 +
+          Math.abs(direction.y) * height / 2;
+        var edgeDistance = edgeDistances[angleIndex];
+        var centerDistance = edgeDistance + support + clearance + distance;
+        candidates.push({
+          angle: direction.degrees,
+          distance: distance,
+          left: centerX + direction.x * centerDistance - width / 2,
+          top: centerY + direction.y * centerDistance - height / 2
+        });
+      });
+    }
     return candidates;
+  }
+
+  function createLabelNudgeCandidates() {
+    var candidates = [{ x: 0, y: 0 }];
+    for (var distance = 6; distance <= 36; distance += 6) {
+      LABEL_COLLISION_ANGLES.forEach(function (direction) {
+        candidates.push({
+          x: direction.x * distance,
+          y: direction.y * distance
+        });
+      });
+    }
+    return candidates;
+  }
+
+  function collectPositionableLabels() {
+    var entries = [];
+    features.forEach(function (feature) {
+      if (FEATURE_DEFINITIONS[feature.type].geometry === "point" &&
+          feature.type !== "adjacentStreet" && feature.note.trim()) {
+        var markerElement = feature.layer.getElement();
+        var note = markerElement && markerElement.querySelector(".marker-note-pill");
+        if (note) {
+          entries.push({ feature: feature, label: note });
+        }
+      } else if (FEATURE_DEFINITIONS[feature.type].geometry === "polygon") {
+        var tooltip = feature.layer.getTooltip();
+        var label = tooltip && tooltip.getElement();
+        if (label) {
+          entries.push({ feature: feature, label: label });
+        }
+      }
+    });
+    return entries;
+  }
+
+  function migrateLegacyLabelOffsets() {
+    collectPositionableLabels().forEach(function (entry) {
+      applyLegacyCustomLabelOffset(entry.feature, entry.label);
+    });
+  }
+
+  function resetAutoLabelPosition(entry) {
+    var label = entry.label;
+    label.classList.remove("user-positioned-label");
+    label.style.translate = "none";
+    if (FEATURE_DEFINITIONS[entry.feature.type].geometry === "point") {
+      label.style.left = "50%";
+      label.style.top = (42 * markerScale) + "px";
+      label.style.right = "auto";
+      label.style.bottom = "auto";
+      label.style.transform = "translateX(-50%)";
+    }
+  }
+
+  function resolvePinnedLabel(entry, mapBounds, placedLabels) {
+    var feature = entry.feature;
+    var label = entry.label;
+    applyCustomLabelOffset(feature, label);
+    var obstacles = getElementObstacles(
+      ".marker-icon-badge, .marker-note-pill, .street-callout, .zone-tooltip",
+      label,
+      placedLabels
+    ).concat(getPolygonObstacles(mapBounds, null));
+    var bounds = label.getBoundingClientRect();
+    if (scoreLabelPosition(bounds, mapBounds, obstacles) === 0) {
+      return;
+    }
+
+    var bestNudge = { x: 0, y: 0 };
+    var bestScore = Infinity;
+    var candidates = createLabelNudgeCandidates();
+    for (var index = 1; index < candidates.length; index += 1) {
+      var candidate = candidates[index];
+      applyCustomLabelOffset(feature, label, candidate);
+      var score = scoreLabelPosition(label.getBoundingClientRect(), mapBounds, obstacles);
+      if (score < bestScore) {
+        bestScore = score;
+        bestNudge = candidate;
+      }
+      if (score === 0) {
+        bestNudge = candidate;
+        break;
+      }
+    }
+    applyCustomLabelOffset(feature, label, bestNudge);
   }
 
   function resolveLabelCollisions() {
@@ -1007,117 +1428,146 @@
       return;
     }
 
-    for (var pass = 0; pass < 2; pass += 1) {
-      var notePills = Array.prototype.slice.call(
-        mapElement.querySelectorAll(".marker-note-pill")
-      );
-      notePills.forEach(function (note) {
-        var host = note.closest(".marker-icon-content");
+    var entries = collectPositionableLabels().filter(function (entry) {
+      return entry.label.getBoundingClientRect().width > 0;
+    });
+    entries.forEach(function (entry) {
+      bindDraggableMapLabel(entry.feature, entry.label);
+      applyLegacyCustomLabelOffset(entry.feature, entry.label);
+    });
+
+    var pinnedEntries = entries.filter(function (entry) {
+      return Boolean(entry.feature.customLabelOffset);
+    });
+    var autoEntries = entries.filter(function (entry) {
+      return !entry.feature.customLabelOffset;
+    });
+    var placedLabels = new Set(pinnedEntries.map(function (entry) {
+      return entry.label;
+    }));
+
+    pinnedEntries.forEach(function (entry) {
+      applyCustomLabelOffset(entry.feature, entry.label);
+    });
+    pinnedEntries.forEach(function (entry) {
+      resolvePinnedLabel(entry, mapBounds, placedLabels);
+    });
+
+    autoEntries.forEach(function (entry) {
+      var feature = entry.feature;
+      var label = entry.label;
+      resetAutoLabelPosition(entry);
+      var obstacles = getElementObstacles(
+        ".marker-icon-badge, .marker-note-pill, .street-callout, .zone-tooltip",
+        label,
+        placedLabels
+      ).concat(getPolygonObstacles(mapBounds, null));
+
+      if (FEATURE_DEFINITIONS[feature.type].geometry === "point") {
+        var markerElement = feature.layer.getElement();
+        var host = label.closest(".marker-icon-content");
         var badge = host && host.querySelector(".marker-icon-badge");
-        if (!host || !badge || !note.getBoundingClientRect().width) {
+        if (!markerElement || !host || !badge) {
           return;
         }
-
         var hostBounds = host.getBoundingClientRect();
         var badgeBounds = badge.getBoundingClientRect();
-        note.style.left = "50%";
-        note.style.top = (42 * markerScale) + "px";
-        note.style.right = "auto";
-        note.style.bottom = "auto";
-        note.style.transform = "translateX(-50%)";
-        var noteBounds = note.getBoundingClientRect();
-        var noteWidth = noteBounds.width;
-        var noteHeight = noteBounds.height;
+        var labelBounds = label.getBoundingClientRect();
         var centerX = badgeBounds.left + badgeBounds.width / 2;
         var centerY = badgeBounds.top + badgeBounds.height / 2;
         var candidates = createRadialLabelCandidates(
           centerX,
           centerY,
-          noteWidth,
-          noteHeight,
-          {
-            side: "bottom",
-            left: noteBounds.left,
-            top: noteBounds.top
-          },
-          Math.max(badgeBounds.width, badgeBounds.height) / 2
+          labelBounds.width,
+          labelBounds.height,
+          Math.max(badgeBounds.width, badgeBounds.height) / 2,
+          36,
+          4
         );
-        var obstacles = getElementObstacles(
-          ".marker-icon-badge, .marker-note-pill, .street-callout, .zone-tooltip",
-          note
-        ).concat(getPolygonObstacles(mapBounds, null));
         var best = candidates[0];
         var bestScore = Infinity;
-
-        candidates.forEach(function (candidate) {
-          note.style.left = (candidate.left - hostBounds.left) + "px";
-          note.style.top = (candidate.top - hostBounds.top) + "px";
-          note.style.right = "auto";
-          note.style.bottom = "auto";
-          note.style.transform = "none";
-          var bounds = note.getBoundingClientRect();
-          var score = scoreLabelPosition(bounds, mapBounds, obstacles);
+        for (var index = 0; index < candidates.length; index += 1) {
+          var candidate = candidates[index];
+          label.style.left = ((candidate.left - hostBounds.left) / getMapViewportScale()) + "px";
+          label.style.top = ((candidate.top - hostBounds.top) / getMapViewportScale()) + "px";
+          label.style.right = "auto";
+          label.style.bottom = "auto";
+          label.style.transform = "none";
+          var score = scoreLabelPosition(label.getBoundingClientRect(), mapBounds, obstacles) +
+            candidate.distance;
           if (score < bestScore) {
             bestScore = score;
             best = candidate;
           }
-        });
-
-        note.style.left = (best.left - hostBounds.left) + "px";
-        note.style.top = (best.top - hostBounds.top) + "px";
-        note.style.right = "auto";
-        note.style.bottom = "auto";
-        note.style.transform = "none";
-        note.setAttribute("data-position", best.side);
-      });
-
-      features.filter(function (feature) {
-        return FEATURE_DEFINITIONS[feature.type].geometry === "polygon";
-      }).forEach(function (feature) {
-        var tooltip = feature.layer.getTooltip();
-        var label = tooltip && tooltip.getElement();
-        if (!label || !label.getBoundingClientRect().width) {
-          return;
+          if (index % LABEL_COLLISION_ANGLES.length === LABEL_COLLISION_ANGLES.length - 1 &&
+              bestScore < 1000000) {
+            break;
+          }
         }
+        label.style.left = ((best.left - hostBounds.left) / getMapViewportScale()) + "px";
+        label.style.top = ((best.top - hostBounds.top) / getMapViewportScale()) + "px";
+        label.style.right = "auto";
+        label.style.bottom = "auto";
+        label.style.transform = "none";
+        label.style.translate = "none";
+        label.setAttribute("data-angle", String(best.angle));
+      } else {
         label.style.translate = "none";
         var originalBounds = label.getBoundingClientRect();
         if (!originalBounds.width || !originalBounds.height) {
           return;
         }
         var polygonCenter = map.latLngToContainerPoint(feature.layer.getCenter());
+        var viewportScale = getMapViewportScale();
+        var centerX = mapBounds.left + polygonCenter.x * viewportScale;
+        var centerY = mapBounds.top + polygonCenter.y * viewportScale;
+        var polygonPoints = featureCoordinates(feature).map(function (latlng) {
+          var point = map.latLngToContainerPoint(latlng);
+          return L.point(
+            mapBounds.left + point.x * viewportScale,
+            mapBounds.top + point.y * viewportScale
+          );
+        });
         var candidates = createRadialLabelCandidates(
-          mapBounds.left + polygonCenter.x,
-          mapBounds.top + polygonCenter.y,
+          centerX,
+          centerY,
           originalBounds.width,
           originalBounds.height,
-          {
-            side: "center",
-            left: originalBounds.left,
-            top: originalBounds.top
+          function (direction) {
+            return getPolygonRadialExtent(
+              L.point(centerX, centerY),
+              direction,
+              polygonPoints,
+              Math.hypot(mapBounds.width, mapBounds.height) * 2
+            );
           },
-          0
+          36,
+          4
         );
-        var obstacles = getElementObstacles(
-          ".marker-icon-badge, .marker-note-pill, .street-callout, .zone-tooltip",
-          label
-        ).concat(getPolygonObstacles(mapBounds, feature));
         var bestOffset = { x: 0, y: 0 };
         var bestScore = Infinity;
-        candidates.forEach(function (candidate) {
+        for (var candidateIndex = 0; candidateIndex < candidates.length; candidateIndex += 1) {
+          var candidate = candidates[candidateIndex];
           var offsetX = candidate.left - originalBounds.left;
           var offsetY = candidate.top - originalBounds.top;
-          label.style.translate = offsetX + "px " + offsetY + "px";
-          var bounds = label.getBoundingClientRect();
-          var score = scoreLabelPosition(bounds, mapBounds, obstacles);
+          label.style.translate = (offsetX / viewportScale) + "px " +
+            (offsetY / viewportScale) + "px";
+          var score = scoreLabelPosition(label.getBoundingClientRect(), mapBounds, obstacles);
           if (score < bestScore) {
             bestScore = score;
             bestOffset = { x: offsetX, y: offsetY };
           }
-        });
-        label.style.translate = bestOffset.x + "px " + bestOffset.y + "px";
-      });
-    }
-    renderPolygonLabelLeaders();
+          if (candidateIndex % LABEL_COLLISION_ANGLES.length ===
+              LABEL_COLLISION_ANGLES.length - 1 && bestScore < 1000000) {
+            break;
+          }
+        }
+        label.style.translate = (bestOffset.x / viewportScale) + "px " +
+          (bestOffset.y / viewportScale) + "px";
+      }
+      placedLabels.add(label);
+    });
+    updatePolygonLeaderLines();
   }
 
   function pointInPolygon(point, vertices) {
@@ -1158,43 +1608,57 @@
     };
   }
 
-  function getPolygonExitPoint(center, labelCenter, vertices) {
-    var firstIntersection = null;
-    vertices.forEach(function (start, index) {
-      var end = vertices[(index + 1) % vertices.length];
-      var intersection = segmentIntersection(center, labelCenter, start, end);
-      if (intersection && intersection.ratio >= -0.000001 &&
-          (!firstIntersection || intersection.ratio < firstIntersection.ratio)) {
-        firstIntersection = intersection;
-      }
-    });
-    return firstIntersection && firstIntersection.point;
+  function closestPointOnSegment(point, start, end) {
+    var segmentX = end.x - start.x;
+    var segmentY = end.y - start.y;
+    var lengthSquared = segmentX * segmentX + segmentY * segmentY;
+    var ratio = lengthSquared
+      ? ((point.x - start.x) * segmentX + (point.y - start.y) * segmentY) / lengthSquared
+      : 0;
+    ratio = Math.max(0, Math.min(1, ratio));
+    return L.point(start.x + ratio * segmentX, start.y + ratio * segmentY);
   }
 
-  function getLabelEntryPoint(start, end, bounds) {
-    var edges = [
-      [L.point(bounds.left, bounds.top), L.point(bounds.right, bounds.top)],
-      [L.point(bounds.right, bounds.top), L.point(bounds.right, bounds.bottom)],
-      [L.point(bounds.right, bounds.bottom), L.point(bounds.left, bounds.bottom)],
-      [L.point(bounds.left, bounds.bottom), L.point(bounds.left, bounds.top)]
+  function closestPointsOnSegments(firstStart, firstEnd, secondStart, secondEnd) {
+    var crossing = segmentIntersection(firstStart, firstEnd, secondStart, secondEnd);
+    if (crossing) {
+      return { first: crossing.point, second: crossing.point, distance: 0 };
+    }
+    var candidates = [
+      { first: firstStart, second: closestPointOnSegment(firstStart, secondStart, secondEnd) },
+      { first: firstEnd, second: closestPointOnSegment(firstEnd, secondStart, secondEnd) },
+      { first: closestPointOnSegment(secondStart, firstStart, firstEnd), second: secondStart },
+      { first: closestPointOnSegment(secondEnd, firstStart, firstEnd), second: secondEnd }
     ];
-    var firstIntersection = null;
-    edges.forEach(function (edge) {
-      var intersection = segmentIntersection(start, end, edge[0], edge[1]);
-      if (intersection && intersection.ratio > 0.000001 &&
-          (!firstIntersection || intersection.ratio < firstIntersection.ratio)) {
-        firstIntersection = intersection;
+    return candidates.reduce(function (closest, candidate) {
+      var deltaX = candidate.first.x - candidate.second.x;
+      var deltaY = candidate.first.y - candidate.second.y;
+      var distance = deltaX * deltaX + deltaY * deltaY;
+      if (!closest || distance < closest.distance) {
+        return {
+          first: candidate.first,
+          second: candidate.second,
+          distance: distance
+        };
       }
-    });
-    return firstIntersection && firstIntersection.point;
+      return closest;
+    }, null);
   }
 
-  function renderPolygonLabelLeaders() {
-    polygonLeaderLayers.forEach(function (layer) {
-      map.removeLayer(layer);
-    });
-    polygonLeaderLayers = [];
+  function updatePolygonLeaderLines() {
+    var width = mapElement.clientWidth;
+    var height = mapElement.clientHeight;
+    if (!width || !height) {
+      polygonLeaderOverlay.replaceChildren();
+      return;
+    }
+    polygonLeaderOverlay.setAttribute("viewBox", "0 0 " + width + " " + height);
+    polygonLeaderOverlay.setAttribute("width", String(width));
+    polygonLeaderOverlay.setAttribute("height", String(height));
+    polygonLeaderOverlay.replaceChildren();
     var mapBounds = mapElement.getBoundingClientRect();
+    var scale = mapBounds.width / width || 1;
+    var labelEdges;
 
     features.forEach(function (feature) {
       if (FEATURE_DEFINITIONS[feature.type].geometry !== "polygon") {
@@ -1212,12 +1676,12 @@
       if (points.length < 3) {
         return;
       }
-      var labelBounds = label.getBoundingClientRect();
+      var screenLabelBounds = label.getBoundingClientRect();
       var localLabelBounds = {
-        left: labelBounds.left - mapBounds.left,
-        right: labelBounds.right - mapBounds.left,
-        top: labelBounds.top - mapBounds.top,
-        bottom: labelBounds.bottom - mapBounds.top
+        left: (screenLabelBounds.left - mapBounds.left) / scale,
+        right: (screenLabelBounds.right - mapBounds.left) / scale,
+        top: (screenLabelBounds.top - mapBounds.top) / scale,
+        bottom: (screenLabelBounds.bottom - mapBounds.top) / scale
       };
       var labelCenter = L.point(
         (localLabelBounds.left + localLabelBounds.right) / 2,
@@ -1226,36 +1690,37 @@
       if (pointInPolygon(labelCenter, points)) {
         return;
       }
-      var polygonCenter = map.latLngToContainerPoint(feature.layer.getCenter());
-      var perimeterPoint = getPolygonExitPoint(polygonCenter, labelCenter, points);
-      var labelEntryPoint = getLabelEntryPoint(polygonCenter, labelCenter, localLabelBounds);
-      if (!perimeterPoint || !labelEntryPoint) {
+      labelEdges = [
+        [L.point(localLabelBounds.left, localLabelBounds.top), L.point(localLabelBounds.right, localLabelBounds.top)],
+        [L.point(localLabelBounds.right, localLabelBounds.top), L.point(localLabelBounds.right, localLabelBounds.bottom)],
+        [L.point(localLabelBounds.right, localLabelBounds.bottom), L.point(localLabelBounds.left, localLabelBounds.bottom)],
+        [L.point(localLabelBounds.left, localLabelBounds.bottom), L.point(localLabelBounds.left, localLabelBounds.top)]
+      ];
+      var closest = null;
+      points.forEach(function (start, index) {
+        var end = points[(index + 1) % points.length];
+        labelEdges.forEach(function (edge) {
+          var pair = closestPointsOnSegments(start, end, edge[0], edge[1]);
+          if (!closest || pair.distance < closest.distance) {
+            closest = pair;
+          }
+        });
+      });
+      if (!closest) {
         return;
       }
-      var endpoints = [
-        map.containerPointToLatLng(perimeterPoint),
-        map.containerPointToLatLng(labelEntryPoint)
-      ];
       var color = feature.layer.options.color || FEATURE_DEFINITIONS[feature.type].color;
-      var halo = L.polyline(endpoints, {
-        pane: "leaderLinePane",
-        renderer: leaderLineRenderer,
-        color: "#ffffff",
-        weight: 4,
-        opacity: 1,
-        lineCap: "round",
-        interactive: false
-      }).addTo(map);
-      var line = L.polyline(endpoints, {
-        pane: "leaderLinePane",
-        renderer: leaderLineRenderer,
-        color: color,
-        weight: 1.5,
-        opacity: 1,
-        lineCap: "round",
-        interactive: false
-      }).addTo(map);
-      polygonLeaderLayers.push(halo, line);
+      var pathData = "M " + closest.first.x + " " + closest.first.y +
+        " L " + closest.second.x + " " + closest.second.y;
+      var halo = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      halo.setAttribute("d", pathData);
+      halo.setAttribute("class", "polygon-leader-halo");
+      var line = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      line.setAttribute("d", pathData);
+      line.setAttribute("class", "polygon-leader-line");
+      line.setAttribute("stroke", color);
+      polygonLeaderOverlay.appendChild(halo);
+      polygonLeaderOverlay.appendChild(line);
     });
   }
 
@@ -1269,7 +1734,10 @@
     });
   }
 
-  map.on("zoom move rotate", scheduleResolveLabelCollisions);
+  map.on("zoom move rotate", function () {
+    updatePolygonLeaderLines();
+    scheduleResolveLabelCollisions();
+  });
   map.on("resize", scheduleResolveLabelCollisions);
 
   function createTextNode(text) {
@@ -1391,12 +1859,13 @@
     });
   }
 
-  function addFeature(type, geometry, properties) {
+  function addFeature(type, geometry, properties, options) {
     var definition = FEATURE_DEFINITIONS[type];
     if (!definition) {
       return null;
     }
     properties = properties || {};
+    options = options || {};
     var feature = {
       id: "feature-" + (++featureSequence),
       type: type,
@@ -1405,6 +1874,23 @@
         : (definition.defaultLabel || ""),
       note: typeof properties.note === "string" ? properties.note.slice(0, 45) : "",
       rotation: normalizeRotation(properties.rotation),
+      customLabelOffset: properties.customLabelOffset &&
+        Number.isFinite(Number(properties.customLabelOffset.angleRad)) &&
+        Number.isFinite(Number(properties.customLabelOffset.distancePx)) &&
+        Number(properties.customLabelOffset.distancePx) >= 0
+        ? {
+          angleRad: normalizeRadians(Number(properties.customLabelOffset.angleRad)),
+          distancePx: Math.max(0, Math.min(10000, Number(properties.customLabelOffset.distancePx)))
+        }
+        : null,
+      legacyCustomLabelOffset: properties.customLabelOffset &&
+        Number.isFinite(Number(properties.customLabelOffset.dx)) &&
+        Number.isFinite(Number(properties.customLabelOffset.dy))
+        ? {
+          dx: Math.max(-10000, Math.min(10000, Number(properties.customLabelOffset.dx))),
+          dy: Math.max(-10000, Math.min(10000, Number(properties.customLabelOffset.dy)))
+        }
+        : null,
       textSize: type === "adjacentStreet"
         ? normalizeTextSize(properties.textSize === undefined
           ? definition.defaultTextSize
@@ -1420,6 +1906,10 @@
     if (definition.geometry === "polygon" || definition.geometry === "line") {
       feature.layer.on("tooltipopen", function (event) {
         var tooltipElement = event.tooltip && event.tooltip.getElement();
+        if (definition.geometry === "polygon") {
+          bindDraggableMapLabel(feature, tooltipElement);
+          return;
+        }
         if (!tooltipElement || tooltipElement.dataset.featureEditorBound === "true") {
           return;
         }
@@ -1445,8 +1935,31 @@
     features.push(feature);
     updateMarkerCounters();
     renderLegend();
+    if (options.ripple) {
+      triggerPlacementRipple(feature);
+    }
     scheduleResolveLabelCollisions();
     return feature;
+  }
+
+  function triggerPlacementRipple(feature) {
+    var color = FEATURE_DEFINITIONS[feature.type].color;
+    var rippleIcon = L.divIcon({
+      className: "marker-ripple-container",
+      html: '<span class="marker-ripple" style="--ripple-color:' + color + '"></span>',
+      iconSize: [0, 0],
+      iconAnchor: [0, 0]
+    });
+    var ripple = L.marker(feature.layer.getLatLng(), {
+      icon: rippleIcon,
+      interactive: false,
+      keyboard: false,
+      autoPanOnFocus: false,
+      zIndexOffset: 10000
+    }).addTo(map);
+    window.setTimeout(function () {
+      map.removeLayer(ripple);
+    }, 750);
   }
 
   function deleteFeature(feature) {
@@ -1492,6 +2005,7 @@
     if (feature.layer.getTooltip()) {
       feature.layer.getTooltip().setLatLng(feature.layer.getCenter());
     }
+    updatePolygonLeaderLines();
     scheduleResolveLabelCollisions();
   }
 
@@ -1611,7 +2125,7 @@
     labelTextElement.textContent = labelText;
     var input = document.createElement("textarea");
     input.rows = 1;
-    input.wrap = "off";
+    input.wrap = "soft";
     input.value = String(value || "").slice(0, 45);
     input.placeholder = placeholder || "";
     input.lang = "en";
@@ -1715,8 +2229,8 @@
       popupDragMoveHandler = function (moveEvent) {
         moveEvent.preventDefault();
         moveEvent.stopPropagation();
-        var dx = moveEvent.clientX - startX;
-        var dy = moveEvent.clientY - startY;
+        var dx = (moveEvent.clientX - startX) / workspaceScale;
+        var dy = (moveEvent.clientY - startY) / workspaceScale;
         popupElement.style.left = (startLeft + dx) + "px";
         popupElement.style.bottom = (startBottom - dy) + "px";
       };
@@ -1732,6 +2246,17 @@
       document.addEventListener("mousemove", popupDragMoveHandler);
       document.addEventListener("mouseup", popupDragUpHandler);
     });
+  }
+
+  function positionPopupWithinMap(popupElement, latlng) {
+    var popupWidth = popupElement.offsetWidth;
+    var mapWidth = mapElement.clientWidth;
+    if (!popupWidth || popupWidth >= mapWidth) {
+      return;
+    }
+    var anchorX = map.latLngToContainerPoint(latlng).x;
+    var left = Math.max(0, Math.min(mapWidth - popupWidth, anchorX - popupWidth / 2));
+    popupElement.style.left = (left - anchorX) + "px";
   }
 
   function openFeatureEditor(feature, latlng) {
@@ -1775,6 +2300,28 @@
         updateFeaturePresentation(feature);
         renderLegend();
       });
+    }
+
+    var hasManuallyPositionedLabel = Boolean(
+      (feature.customLabelOffset || feature.legacyCustomLabelOffset) &&
+      ((definition.geometry === "point" &&
+        feature.type !== "adjacentStreet" &&
+        feature.note.trim()) ||
+       (definition.geometry === "polygon" && feature.label))
+    );
+    if (hasManuallyPositionedLabel) {
+      var resetLabelPosition = document.createElement("button");
+      resetLabelPosition.type = "button";
+      resetLabelPosition.className = "label-position-reset";
+      resetLabelPosition.textContent = "Reset label position";
+      resetLabelPosition.addEventListener("click", function (event) {
+        event.stopPropagation();
+        feature.customLabelOffset = null;
+        feature.legacyCustomLabelOffset = null;
+        updateFeaturePresentation(feature);
+        updatePolygonLeaderLines();
+      });
+      content.appendChild(resetLabelPosition);
     }
 
     if (definition.geometry === "point" && feature.type !== "adjacentStreet") {
@@ -1866,15 +2413,17 @@
       showEditingVertices(feature);
     }
     var popup = L.popup({
-      maxWidth: 240,
-      minWidth: 190,
+      maxWidth: 285,
+      minWidth: 275,
       autoPan: false
     })
       .setLatLng(latlng)
       .setContent(content);
     resetEditorPopupOffset();
     map.openPopup(popup);
-    enablePopupDragging(popup.getElement());
+    var popupElement = popup.getElement();
+    enablePopupDragging(popupElement);
+    positionPopupWithinMap(popupElement, latlng);
     if (textInput) {
       textInput.focus({ preventScroll: true });
     }
@@ -1883,7 +2432,7 @@
   function addPointFeature(type, latlng) {
     if (FEATURE_DEFINITIONS[type] && FEATURE_DEFINITIONS[type].geometry === "point") {
       map.closePopup();
-      return addFeature(type, latlng);
+      return addFeature(type, latlng, {}, { ripple: true });
     }
     return null;
   }
@@ -1959,7 +2508,10 @@
       return;
     }
     var bounds = mapElement.getBoundingClientRect();
-    var point = L.point(event.clientX - bounds.left, event.clientY - bounds.top);
+    var point = L.point(
+      (event.clientX - bounds.left) / workspaceScale,
+      (event.clientY - bounds.top) / workspaceScale
+    );
     addPointFeature(type, map.containerPointToLatLng(point));
   });
 
@@ -2230,6 +2782,12 @@
     if (feature.type === "adjacentStreet") {
       data.textSize = normalizeTextSize(feature.textSize);
     }
+    if (feature.customLabelOffset) {
+      data.customLabelOffset = {
+        angleRad: feature.customLabelOffset.angleRad,
+        distancePx: feature.customLabelOffset.distancePx
+      };
+    }
     if (definition.geometry === "point") {
       var position = feature.layer.getLatLng();
       data.latlng = [position.lat, position.lng];
@@ -2246,6 +2804,7 @@
   }
 
   function collectProject() {
+    migrateLegacyLabelOffsets();
     var center = map.getCenter();
     var fields = {};
     Object.keys(titleInputs).forEach(function (key) {
@@ -2359,6 +2918,31 @@
          Number(feature.textSize) > 22)) {
       return false;
     }
+    if (feature.customLabelOffset !== undefined) {
+      var offset = feature.customLabelOffset;
+      if (!offset || typeof offset !== "object" || Array.isArray(offset)) {
+        return false;
+      }
+      var validPolarOffset = offset.angleRad !== null &&
+        offset.angleRad !== "" &&
+        offset.distancePx !== null &&
+        offset.distancePx !== "" &&
+        Number.isFinite(Number(offset.angleRad)) &&
+        Number.isFinite(Number(offset.distancePx)) &&
+        Number(offset.distancePx) >= 0 &&
+        Number(offset.distancePx) <= 10000;
+      var validLegacyOffset = offset.dx !== null &&
+        offset.dx !== "" &&
+        offset.dy !== null &&
+        offset.dy !== "" &&
+        Number.isFinite(Number(offset.dx)) &&
+        Number.isFinite(Number(offset.dy)) &&
+        Math.abs(Number(offset.dx)) <= 10000 &&
+        Math.abs(Number(offset.dy)) <= 10000;
+      if (!validPolarOffset && !validLegacyOffset) {
+        return false;
+      }
+    }
     if (definition.geometry === "point") {
       return isValidCoordinate(feature.latlng);
     }
@@ -2406,6 +2990,9 @@
               : project.fields[key];
           }
         });
+        if (facilityValidationAttempted) {
+          updateFacilityValidationState();
+        }
 
         var latitude = Number(project.map.latitude);
         var longitude = Number(project.map.longitude);
@@ -2467,7 +3054,9 @@
     complianceMissingItems.replaceChildren();
     missing.required.concat(missing.conditional).forEach(function (item) {
       var listItem = document.createElement("li");
-      listItem.textContent = item.label;
+      listItem.textContent = item.key === "streets"
+        ? item.label + " — If your street is off the map, add an Adjacent Street along that edge, line it up with the road, and note which way it is (like ← Main St) so first responders can stay oriented."
+        : item.label;
       complianceMissingItems.appendChild(listItem);
     });
     complianceRequiredWarning.hidden = missing.required.length === 0;
@@ -2481,7 +3070,666 @@
     complianceDialog.showModal();
   }
 
+  function isFacilityAddressValid(value) {
+    var address = String(value || "").trim();
+    return /[a-zA-Z]/.test(address) && /[0-9]/.test(address);
+  }
+
+  function isFacilityInformationFieldValid(input) {
+    if (input === titleInputs.facilityAddress) {
+      return isFacilityAddressValid(input.value);
+    }
+    return Boolean(input.value.trim());
+  }
+
+  function getInvalidFacilityFields() {
+    return [titleInputs.facilityName, titleInputs.cersId, titleInputs.facilityAddress]
+      .filter(function (input) {
+        return !isFacilityInformationFieldValid(input);
+      });
+  }
+
+  function updateFacilityValidationState() {
+    var fields = [titleInputs.facilityName, titleInputs.cersId, titleInputs.facilityAddress];
+    fields.forEach(function (input) {
+      var isValid = isFacilityInformationFieldValid(input);
+      input.classList.toggle("validation-error", !isValid);
+      input.setAttribute("aria-invalid", isValid ? "false" : "true");
+    });
+    if (!getInvalidFacilityFields().length) {
+      facilityValidationBanner.hidden = true;
+    }
+  }
+
+  function validateFacilityInformation() {
+    facilityValidationAttempted = true;
+    updateFacilityValidationState();
+    var invalidFields = getInvalidFacilityFields();
+    if (invalidFields.length) {
+      facilityValidationBanner.textContent =
+        "Enter Facility Name, CERS ID, and a street address containing both letters and numbers before exporting the PDF.";
+      facilityValidationBanner.hidden = false;
+      invalidFields[0].focus({ preventScroll: true });
+      return false;
+    }
+    facilityValidationBanner.hidden = true;
+    return true;
+  }
+
+  [titleInputs.facilityName, titleInputs.cersId, titleInputs.facilityAddress]
+    .forEach(function (input) {
+      input.addEventListener("input", function () {
+        if (facilityValidationAttempted) {
+          updateFacilityValidationState();
+        }
+      });
+    });
+
+  function getSnapshotTileEntries() {
+    var layers = [imageryLayer];
+    if (map.hasLayer(labelLayer)) {
+      layers.push(labelLayer);
+    }
+    return layers.reduce(function (entries, layer, layerIndex) {
+      Object.keys(layer._tiles || {}).forEach(function (key) {
+        var tile = layer._tiles[key];
+        if (tile && tile.el && tile.coords) {
+          entries.push({
+            image: tile.el,
+            coords: tile.coords,
+            layerIndex: layerIndex,
+            current: tile.current !== false
+          });
+        }
+      });
+      return entries;
+    }, []).sort(function (first, second) {
+      return first.layerIndex - second.layerIndex ||
+        first.coords.z - second.coords.z ||
+        Number(first.current) - Number(second.current);
+    });
+  }
+
+  function waitForSnapshotTiles(entries) {
+    var pendingImages = entries.map(function (entry) {
+      return entry.image;
+    }).filter(function (image) {
+      return !image.complete;
+    });
+    if (!pendingImages.length) {
+      return Promise.resolve();
+    }
+    return new Promise(function (resolve, reject) {
+      var remaining = pendingImages.length;
+      var settled = false;
+      var timeout = window.setTimeout(function () {
+        if (!settled) {
+          settled = true;
+          reject(new Error("Map tiles did not finish loading before export."));
+        }
+      }, 12000);
+
+      function finishOne() {
+        remaining -= 1;
+        if (remaining === 0 && !settled) {
+          settled = true;
+          window.clearTimeout(timeout);
+          resolve();
+        }
+      }
+
+      pendingImages.forEach(function (image) {
+        var onFinish = function () {
+          image.removeEventListener("load", onFinish);
+          image.removeEventListener("error", onFinish);
+          finishOne();
+        };
+        image.addEventListener("load", onFinish, { once: true });
+        image.addEventListener("error", onFinish, { once: true });
+        if (image.complete) {
+          onFinish();
+        }
+      });
+    });
+  }
+
+  function snapshotPointForElement(element, mapBounds, scale) {
+    var bounds = element.getBoundingClientRect();
+    return {
+      x: (bounds.left + bounds.width / 2 - mapBounds.left) / scale,
+      y: (bounds.top + bounds.height / 2 - mapBounds.top) / scale
+    };
+  }
+
+  function traceRoundedRectangle(context, x, y, width, height, radius) {
+    var curve = Math.max(0, Math.min(radius, width / 2, height / 2));
+    context.beginPath();
+    context.moveTo(x + curve, y);
+    context.lineTo(x + width - curve, y);
+    context.quadraticCurveTo(x + width, y, x + width, y + curve);
+    context.lineTo(x + width, y + height - curve);
+    context.quadraticCurveTo(x + width, y + height, x + width - curve, y + height);
+    context.lineTo(x + curve, y + height);
+    context.quadraticCurveTo(x, y + height, x, y + height - curve);
+    context.lineTo(x, y + curve);
+    context.quadraticCurveTo(x, y, x + curve, y);
+    context.closePath();
+  }
+
+  function canvasTextLines(context, text, maxWidth) {
+    var paragraphs = String(text).split(/\r?\n/);
+    var lines = [];
+    paragraphs.forEach(function (paragraph) {
+      var words = paragraph.split(/\s+/).filter(Boolean);
+      if (!words.length) {
+        lines.push("");
+        return;
+      }
+      var line = "";
+      words.forEach(function (word) {
+        var candidate = line ? line + " " + word : word;
+        if (line && context.measureText(candidate).width > maxWidth) {
+          lines.push(line);
+          line = word;
+        } else {
+          line = candidate;
+        }
+        if (context.measureText(line).width > maxWidth) {
+          var fragment = "";
+          Array.from(line).forEach(function (character) {
+            if (fragment && context.measureText(fragment + character).width > maxWidth) {
+              lines.push(fragment);
+              fragment = character;
+            } else {
+              fragment += character;
+            }
+          });
+          line = fragment;
+        }
+      });
+      if (line) {
+        lines.push(line);
+      }
+    });
+    return lines.length ? lines : [""];
+  }
+
+  function drawSnapshotLabel(context, element, mapBounds, scale, rotation, textElement) {
+    if (!element || !element.offsetWidth || !element.offsetHeight) {
+      return;
+    }
+    var point = snapshotPointForElement(element, mapBounds, scale);
+    var width = element.offsetWidth;
+    var height = element.offsetHeight;
+    var boxStyle = getComputedStyle(element);
+    var textStyle = getComputedStyle(textElement || element);
+    var fontSize = parseFloat(textStyle.fontSize) || 10;
+    var lineHeight = parseFloat(textStyle.lineHeight) || fontSize * 1.2;
+    var borderWidth = parseFloat(boxStyle.borderTopWidth) || 0;
+    var paddingLeft = parseFloat(boxStyle.paddingLeft) || 0;
+    var paddingRight = parseFloat(boxStyle.paddingRight) || 0;
+    var paddingTop = parseFloat(boxStyle.paddingTop) || 0;
+    var availableHeight = Math.max(1, height - paddingTop * 2 - borderWidth * 2);
+    var rawWeight = Number(textStyle.fontWeight);
+    var fontWeight = Number.isFinite(rawWeight)
+      ? (rawWeight >= 700 ? "700" : "400")
+      : (textStyle.fontWeight === "bold" ? "700" : "400");
+    var fontStyle = textStyle.fontStyle && textStyle.fontStyle !== "normal"
+      ? textStyle.fontStyle + " "
+      : "";
+    var text = (textElement || element).innerText || (textElement || element).textContent || "";
+    var maxWidth = parseFloat(boxStyle.maxWidth);
+    var isNoWrap = boxStyle.whiteSpace === "nowrap" || textStyle.whiteSpace === "nowrap";
+    var radius = parseFloat(boxStyle.borderTopLeftRadius) || 4;
+
+    context.save();
+    context.translate(point.x, point.y);
+    if (rotation) {
+      context.rotate(rotation * Math.PI / 180);
+    }
+    context.font = fontStyle + fontWeight + " " + fontSize + "px Arial, Helvetica, sans-serif";
+    if (isNoWrap) {
+      var fullWidth = context.measureText(text).width;
+      width = Math.max(
+        width,
+        Math.ceil(fullWidth + paddingLeft + paddingRight + borderWidth * 2 + 4)
+      );
+    } else {
+      width += 4;
+      var longestWordWidth = String(text).split(/\s+/).reduce(function (longest, word) {
+        return Math.max(longest, context.measureText(word).width);
+      }, 0);
+      width = Math.max(
+        width,
+        longestWordWidth + paddingLeft + paddingRight + borderWidth * 2 + 4
+      );
+    }
+    if (!isNoWrap && Number.isFinite(maxWidth) && maxWidth > 0) {
+      width = Math.min(width, maxWidth);
+    }
+    var availableWidth = Math.max(1, width - paddingLeft - paddingRight - borderWidth * 2);
+    context.shadowColor = "rgba(0, 0, 0, 0.2)";
+    context.shadowBlur = 3;
+    context.shadowOffsetY = 1;
+    traceRoundedRectangle(context, -width / 2, -height / 2, width, height, radius);
+    if (boxStyle.backgroundColor !== "rgba(0, 0, 0, 0)" &&
+        boxStyle.backgroundColor !== "transparent") {
+      context.fillStyle = boxStyle.backgroundColor;
+      context.fill();
+    }
+    context.shadowColor = "transparent";
+    context.shadowBlur = 0;
+    context.shadowOffsetY = 0;
+    if (borderWidth) {
+      context.lineWidth = borderWidth;
+      context.strokeStyle = boxStyle.borderTopColor || "#243d4c";
+      context.stroke();
+    }
+
+    var textAlign = textStyle.textAlign === "left" || textStyle.textAlign === "start"
+      ? "left"
+      : (textStyle.textAlign === "right" || textStyle.textAlign === "end" ? "right" : "center");
+    var textAnchorX = textAlign === "left"
+      ? -width / 2 + paddingLeft + borderWidth
+      : (textAlign === "right" ? width / 2 - paddingRight - borderWidth : 0);
+    context.fillStyle = textStyle.color || "#172b3b";
+    context.textAlign = textAlign;
+    context.textBaseline = "middle";
+    var lines = isNoWrap ? [text] : canvasTextLines(context, text, availableWidth);
+    var maxLines = Math.max(1, Math.floor(availableHeight / lineHeight));
+    if (lines.length > maxLines) {
+      lines = lines.slice(0, maxLines);
+      lines[maxLines - 1] = lines[maxLines - 1].replace(/\s+\S*$/, "") + "…";
+    }
+    var totalTextHeight = lines.length * lineHeight;
+    var firstLineY = -totalTextHeight / 2 + lineHeight / 2;
+    lines.forEach(function (line, index) {
+      context.fillText(line, textAnchorX, firstLineY + index * lineHeight, availableWidth);
+    });
+    context.restore();
+  }
+
+  function drawSnapshotTiles(context, entries) {
+    entries.forEach(function (entry) {
+      var image = entry.image;
+      var coords = entry.coords;
+      if (!image.complete || !image.naturalWidth || !image.naturalHeight) {
+        return;
+      }
+      var n = Math.pow(2, coords.z);
+      var lngW = (coords.x / n) * 360 - 180;
+      var lngE = ((coords.x + 1) / n) * 360 - 180;
+      var latN = Math.atan(Math.sinh(Math.PI * (1 - (2 * coords.y) / n))) * 180 / Math.PI;
+      var latS = Math.atan(Math.sinh(Math.PI * (1 - (2 * (coords.y + 1)) / n))) * 180 / Math.PI;
+      var nw = map.latLngToContainerPoint([latN, lngW]);
+      var ne = map.latLngToContainerPoint([latN, lngE]);
+      var sw = map.latLngToContainerPoint([latS, lngW]);
+      var ax = (ne.x - nw.x) / 256;
+      var ay = (ne.y - nw.y) / 256;
+      var bx = (sw.x - nw.x) / 256;
+      var by = (sw.y - nw.y) / 256;
+      var opacity = parseFloat(getComputedStyle(image).opacity);
+
+      context.save();
+      context.globalAlpha = Number.isFinite(opacity) ? opacity : 1;
+      context.setTransform(2 * ax, 2 * ay, 2 * bx, 2 * by, 2 * nw.x, 2 * nw.y);
+      context.drawImage(image, -0.5, -0.5, 257, 257);
+      context.restore();
+    });
+  }
+
+  function projectedSnapshotPoints(coordinates) {
+    return coordinates.map(function (latlng) {
+      return map.latLngToContainerPoint(latlng);
+    });
+  }
+
+  function drawSnapshotFeatureGeometry(context) {
+    features.forEach(function (feature) {
+      var definition = FEATURE_DEFINITIONS[feature.type];
+      if (definition.geometry === "point") {
+        return;
+      }
+      var options = feature.layer.options;
+      var coordinates = featureCoordinates(feature);
+      if (!coordinates.length) {
+        return;
+      }
+      var points = projectedSnapshotPoints(coordinates);
+      if (points.length < (definition.geometry === "polygon" ? 3 : 2)) {
+        return;
+      }
+      context.save();
+      context.beginPath();
+      context.moveTo(points[0].x, points[0].y);
+      points.slice(1).forEach(function (point) {
+        context.lineTo(point.x, point.y);
+      });
+      if (definition.geometry === "polygon") {
+        context.closePath();
+        context.globalAlpha = options.fillOpacity === undefined ? 1 : options.fillOpacity;
+        context.fillStyle = feature.type === "hazmatArea"
+          ? getHazmatCanvasPattern(context)
+          : (options.fillColor || options.color || definition.fill);
+        context.fill("evenodd");
+        context.globalAlpha = options.opacity === undefined ? 1 : options.opacity;
+      }
+      context.lineWidth = options.weight || 1;
+      context.strokeStyle = options.color || definition.color;
+      context.lineCap = options.lineCap || "round";
+      context.lineJoin = options.lineJoin || "round";
+      var dashArray = options.dashArray;
+      context.setLineDash(dashArray
+        ? (Array.isArray(dashArray) ? dashArray : String(dashArray).split(/[ ,]+/).map(Number))
+        : []);
+      context.stroke();
+      context.restore();
+    });
+  }
+
+  function drawSnapshotLeaderLines(context) {
+    var width = mapElement.clientWidth;
+    var mapBounds = mapElement.getBoundingClientRect();
+    var scale = mapBounds.width / width || workspaceScale || 1;
+
+    features.forEach(function (feature) {
+      if (FEATURE_DEFINITIONS[feature.type].geometry !== "polygon") {
+        return;
+      }
+      var tooltip = feature.layer.getTooltip();
+      var label = tooltip && tooltip.getElement();
+      if (!label || !label.getBoundingClientRect().width) {
+        return;
+      }
+      var points = featureCoordinates(feature).map(function (latlng) {
+        return map.latLngToContainerPoint(latlng);
+      });
+      if (points.length < 3) {
+        return;
+      }
+      var screenLabelBounds = label.getBoundingClientRect();
+      var localLabelBounds = {
+        left: (screenLabelBounds.left - mapBounds.left) / scale,
+        right: (screenLabelBounds.right - mapBounds.left) / scale,
+        top: (screenLabelBounds.top - mapBounds.top) / scale,
+        bottom: (screenLabelBounds.bottom - mapBounds.top) / scale
+      };
+      var labelCenter = L.point(
+        (localLabelBounds.left + localLabelBounds.right) / 2,
+        (localLabelBounds.top + localLabelBounds.bottom) / 2
+      );
+      if (pointInPolygon(labelCenter, points)) {
+        return;
+      }
+      var labelEdges = [
+        [L.point(localLabelBounds.left, localLabelBounds.top), L.point(localLabelBounds.right, localLabelBounds.top)],
+        [L.point(localLabelBounds.right, localLabelBounds.top), L.point(localLabelBounds.right, localLabelBounds.bottom)],
+        [L.point(localLabelBounds.right, localLabelBounds.bottom), L.point(localLabelBounds.left, localLabelBounds.bottom)],
+        [L.point(localLabelBounds.left, localLabelBounds.bottom), L.point(localLabelBounds.left, localLabelBounds.top)]
+      ];
+      var closest = null;
+      points.forEach(function (start, index) {
+        var end = points[(index + 1) % points.length];
+        labelEdges.forEach(function (edge) {
+          var pair = closestPointsOnSegments(start, end, edge[0], edge[1]);
+          if (!closest || pair.distance < closest.distance) {
+            closest = pair;
+          }
+        });
+      });
+      if (!closest) {
+        return;
+      }
+      var color = feature.layer.options.color || FEATURE_DEFINITIONS[feature.type].color;
+      context.save();
+      context.lineCap = "round";
+      context.beginPath();
+      context.moveTo(closest.first.x, closest.first.y);
+      context.lineTo(closest.second.x, closest.second.y);
+      context.strokeStyle = "rgba(255, 255, 255, 0.92)";
+      context.lineWidth = 4;
+      context.stroke();
+      context.beginPath();
+      context.moveTo(closest.first.x, closest.first.y);
+      context.lineTo(closest.second.x, closest.second.y);
+      context.strokeStyle = color;
+      context.lineWidth = 1.75;
+      context.stroke();
+      context.restore();
+    });
+  }
+
+  function traceSnapshotMarkerShape(context, type) {
+    if (type === "access") {
+      traceRoundedRectangle(context, 4, 4, 32, 32, 4);
+    } else if (type === "equipment") {
+      context.beginPath();
+      context.arc(20, 20, 16, 0, Math.PI * 2);
+    } else if (type === "shutoff") {
+      context.beginPath();
+      context.moveTo(12, 3);
+      context.lineTo(28, 3);
+      context.lineTo(37, 12);
+      context.lineTo(37, 28);
+      context.lineTo(28, 37);
+      context.lineTo(12, 37);
+      context.lineTo(3, 28);
+      context.lineTo(3, 12);
+      context.closePath();
+    } else if (type === "stormDrain") {
+      context.beginPath();
+      context.moveTo(20, 2);
+      context.lineTo(38, 20);
+      context.lineTo(20, 38);
+      context.lineTo(2, 20);
+      context.closePath();
+    } else if (type === "sewerDrain") {
+      context.beginPath();
+      context.moveTo(11, 3);
+      context.lineTo(29, 3);
+      context.lineTo(38, 20);
+      context.lineTo(29, 37);
+      context.lineTo(11, 37);
+      context.lineTo(2, 20);
+      context.closePath();
+    } else {
+      context.beginPath();
+      context.moveTo(20, 3);
+      context.lineTo(35, 20);
+      context.lineTo(26, 20);
+      context.lineTo(26, 36);
+      context.lineTo(14, 36);
+      context.lineTo(14, 20);
+      context.lineTo(5, 20);
+      context.closePath();
+    }
+  }
+
+  function rotationFromElement(element) {
+    var match = (element && element.style.transform || "").match(/rotate\(\s*(-?(?:\d+|\d*\.\d+))deg\s*\)/);
+    return match ? Number(match[1]) : 0;
+  }
+
+  function drawSnapshotMarker(context, feature, mapBounds, scale) {
+    var element = feature.layer.getElement();
+    if (!element) {
+      return;
+    }
+    if (feature.type === "adjacentStreet") {
+      var streetCallout = element.querySelector(".street-callout");
+      var rotatableStreet = element.querySelector(".map-rotatable-content");
+      drawSnapshotLabel(
+        context,
+        streetCallout,
+        mapBounds,
+        scale,
+        rotationFromElement(rotatableStreet),
+        streetCallout && streetCallout.querySelector("span")
+      );
+      return;
+    }
+
+    var badge = element.querySelector(".marker-icon-badge");
+    if (!badge) {
+      return;
+    }
+    var rotatable = element.querySelector(".map-rotatable-content");
+    var center = map.latLngToContainerPoint(feature.layer.getLatLng());
+    var size = badge.offsetWidth || 40 * markerScale;
+    var definition = FEATURE_DEFINITIONS[feature.type];
+    var isArrow = feature.type === "flowArrow";
+    context.save();
+    context.translate(center.x, center.y);
+    if (isArrow) {
+      context.rotate(rotationFromElement(rotatable) * Math.PI / 180);
+    }
+    context.scale(size / 40, size / 40);
+    context.translate(-20, -20);
+    traceSnapshotMarkerShape(context, feature.type);
+    context.fillStyle = definition.color;
+    context.fill();
+    context.lineWidth = 3;
+    context.strokeStyle = "#142a39";
+    context.lineJoin = "round";
+    context.stroke();
+    if (definition.code) {
+      context.font = "800 10px Arial, Helvetica, sans-serif";
+      context.textAlign = "center";
+      context.textBaseline = "middle";
+      context.lineWidth = 0.55;
+      context.strokeStyle = "#142a39";
+      context.strokeText(definition.code, 20, 22);
+      context.fillStyle = "#fff";
+      context.fillText(definition.code, 20, 22);
+    }
+    context.restore();
+  }
+
+  function drawSnapshotScale(context, mapBounds, scale) {
+    var scaleLines = mapElement.querySelectorAll(".leaflet-control-scale-line");
+    scaleLines.forEach(function (line) {
+      if (!line.offsetWidth || !line.offsetHeight) {
+        return;
+      }
+      var rect = line.getBoundingClientRect();
+      var x = (rect.left - mapBounds.left) / scale;
+      var y = (rect.top - mapBounds.top) / scale;
+      var width = line.offsetWidth;
+      var height = line.offsetHeight;
+      var style = getComputedStyle(line);
+      context.fillStyle = style.backgroundColor || "rgba(255,255,255,0.84)";
+      context.fillRect(x, y, width, height);
+      context.strokeStyle = style.borderTopColor || "#152b3a";
+      context.lineWidth = parseFloat(style.borderTopWidth) || 2;
+      context.strokeRect(x, y, width, height);
+      context.font = "9px Arial, Helvetica, sans-serif";
+      context.fillStyle = style.color || "#152b3a";
+      context.textAlign = "left";
+      context.textBaseline = "alphabetic";
+      context.fillText(line.innerText, x + 2, y + height - 2, width - 4);
+    });
+  }
+
+  function drawSnapshotNorthArrow(context, mapBounds, scale) {
+    var arrow = document.getElementById("north-arrow");
+    if (!arrow) {
+      return;
+    }
+    var center = snapshotPointForElement(arrow, mapBounds, scale);
+    var style = getComputedStyle(arrow);
+    context.save();
+    context.beginPath();
+    context.arc(center.x, center.y, arrow.offsetWidth / 2, 0, Math.PI * 2);
+    context.fillStyle = style.backgroundColor || "rgba(255,255,255,0.92)";
+    context.fill();
+    context.lineWidth = parseFloat(style.borderTopWidth) || 1;
+    context.strokeStyle = style.borderTopColor || "rgba(20,42,57,0.7)";
+    context.stroke();
+    context.translate(center.x, center.y);
+    context.rotate(rotationFromElement(northArrowNeedle) * Math.PI / 180);
+    context.font = "900 9px Arial, Helvetica, sans-serif";
+    context.textAlign = "center";
+    context.textBaseline = "middle";
+    context.fillStyle = "#142a39";
+    context.fillText("N", 0, -8);
+    context.beginPath();
+    context.moveTo(0, -2);
+    context.lineTo(8, 12);
+    context.lineTo(0, 8);
+    context.lineTo(-8, 12);
+    context.closePath();
+    context.fillStyle = "#167c80";
+    context.fill();
+    context.restore();
+  }
+
+  function drawSnapshotAttribution(context, mapBounds, scale) {
+    var attribution = mapElement.querySelector(".leaflet-control-attribution");
+    if (!attribution || !attribution.innerText.trim()) {
+      return;
+    }
+    var rect = attribution.getBoundingClientRect();
+    var width = attribution.offsetWidth;
+    var height = attribution.offsetHeight;
+    var x = (rect.left - mapBounds.left) / scale;
+    var y = (rect.top - mapBounds.top) / scale;
+    var style = getComputedStyle(attribution);
+    context.font = (style.fontWeight || "normal") + " " +
+      (parseFloat(style.fontSize) || 9) + "px Arial, Helvetica, sans-serif";
+    context.textAlign = "right";
+    context.textBaseline = "bottom";
+    context.fillStyle = style.color || "#333";
+    context.fillText(attribution.innerText.trim().replace(/\s+/g, " "), x + width, y + height, width);
+  }
+
+  async function renderMapSnapshotDataUrl() {
+    var width = mapElement.offsetWidth;
+    var height = mapElement.offsetHeight;
+    if (!width || !height || !mapSnapshotCanvas) {
+      throw new Error("The map snapshot canvas is unavailable.");
+    }
+    var tileEntries = getSnapshotTileEntries();
+    await waitForSnapshotTiles(tileEntries.filter(function (entry) {
+      return entry.current;
+    }));
+    updatePolygonLeaderLines();
+
+    mapSnapshotCanvas.width = width * 2;
+    mapSnapshotCanvas.height = height * 2;
+    var context = mapSnapshotCanvas.getContext("2d");
+    if (!context) {
+      throw new Error("A 2D canvas context could not be created for the map snapshot.");
+    }
+    context.setTransform(1, 0, 0, 1, 0, 0);
+    context.clearRect(0, 0, mapSnapshotCanvas.width, mapSnapshotCanvas.height);
+    context.scale(2, 2);
+    context.fillStyle = "#dde3e7";
+    context.fillRect(0, 0, width, height);
+
+    var mapBounds = mapElement.getBoundingClientRect();
+    var scale = mapBounds.width / width || workspaceScale || 1;
+    drawSnapshotTiles(context, tileEntries);
+    drawSnapshotFeatureGeometry(context);
+
+    drawSnapshotLeaderLines(context);
+    features.forEach(function (feature) {
+      if (FEATURE_DEFINITIONS[feature.type].geometry === "point") {
+        drawSnapshotMarker(context, feature, mapBounds, scale);
+      }
+    });
+    mapElement.querySelectorAll(".marker-note-pill, .zone-tooltip").forEach(function (label) {
+      drawSnapshotLabel(context, label, mapBounds, scale, 0);
+    });
+    drawSnapshotScale(context, mapBounds, scale);
+    drawSnapshotNorthArrow(context, mapBounds, scale);
+    drawSnapshotAttribution(context, mapBounds, scale);
+    return mapSnapshotCanvas.toDataURL("image/png");
+  }
+
   async function exportPortraitPdf() {
+    if (!validateFacilityInformation()) {
+      return;
+    }
     var PdfConstructor = window.jspdf && window.jspdf.jsPDF;
     if (typeof window.html2canvas !== "function" || typeof PdfConstructor !== "function") {
       actionStatus.textContent = "PDF export libraries could not be loaded. Check your internet connection and reload.";
@@ -2495,45 +3743,101 @@
     actionStatus.textContent = "Preparing Portrait PDF…";
 
     try {
+      await document.fonts.ready;
+      var mapSnapshotUrl = await renderMapSnapshotDataUrl();
+      workspaceStage.style.transform = "none";
+      workspaceStage.style.marginLeft = "auto";
+      workspaceStage.style.marginRight = "auto";
+      workspaceStage.style.marginBottom = "0";
+      workspaceScale = 1;
+      updatePolygonLeaderLines();
       await new Promise(function (resolve) {
         window.requestAnimationFrame(function () {
           window.requestAnimationFrame(resolve);
         });
       });
       var canvas = await window.html2canvas(sheet, {
-        scale: 3,
+        scale: 2,
+        scrollX: 0,
+        scrollY: 0,
         useCORS: true,
         allowTaint: false,
         backgroundColor: "#ffffff",
         logging: false,
-        onclone: function (clonedDocument) {
+        onclone: async function (clonedDocument) {
           var clonedSheet = clonedDocument.getElementById("blueprint-sheet");
           if (!clonedSheet) {
             return;
           }
-          var clonedWindow = clonedDocument.defaultView || window;
-          var sourceInputs = sheet.querySelectorAll("input");
-          clonedSheet.querySelectorAll("input").forEach(function (input, index) {
-            var computed = clonedWindow.getComputedStyle(input);
+          clonedSheet.style.setProperty("transform", "none", "important");
+          var clonedMap = clonedSheet.querySelector("#map");
+          if (clonedMap) {
+            var mapImage = clonedDocument.createElement("img");
+            mapImage.className = "pdf-map-snapshot-image";
+            mapImage.src = mapSnapshotUrl;
+            mapImage.alt = "Rendered site map snapshot";
+            mapImage.style.width = "100%";
+            mapImage.style.height = "100%";
+            mapImage.style.display = "block";
+            clonedMap.replaceChildren(mapImage);
+            await mapImage.decode();
+          }
+          var fontElements = [clonedSheet].concat(
+            Array.prototype.slice.call(clonedSheet.querySelectorAll("*"))
+          );
+          fontElements.forEach(function (element) {
+            element.style.setProperty(
+              "font-family",
+              "Arial, Helvetica, sans-serif",
+              "important"
+            );
+            element.style.setProperty("font-variant-ligatures", "none", "important");
+            element.style.setProperty("font-feature-settings", '"kern" 0', "important");
+          });
+          var clonedLegendEntries = clonedSheet.querySelector(".legend-entries");
+          if (clonedLegendEntries) {
+            clonedLegendEntries.style.rowGap = "4px";
+            clonedLegendEntries.querySelectorAll(".legend-entry").forEach(function (entry) {
+              entry.style.minHeight = "15px";
+              entry.style.lineHeight = "1.25";
+            });
+          }
+          clonedSheet.querySelectorAll(".title-field").forEach(function (field) {
+            field.style.gap = "2px";
+            field.style.paddingTop = "3px";
+            field.style.paddingBottom = "3px";
+            field.querySelectorAll("span").forEach(function (label) {
+              label.style.lineHeight = "1.2";
+              label.style.marginBottom = "1px";
+            });
+          });
+          var sourceInputs = sheet.querySelectorAll(".title-grid input");
+          clonedSheet.querySelectorAll(".title-grid input").forEach(function (input, index) {
+            var computed = window.getComputedStyle(sourceInputs[index]);
             var sourceInput = sourceInputs[index];
             var valueBlock = clonedDocument.createElement("div");
             valueBlock.className = "title-export-value";
             valueBlock.textContent = sourceInput.id === "map-date"
               ? formatMapDateForExport(sourceInput.value)
               : sourceInput.value;
-            valueBlock.style.fontFamily = computed.fontFamily;
+            valueBlock.style.setProperty(
+              "font-family",
+              "Arial, Helvetica, sans-serif",
+              "important"
+            );
+            valueBlock.style.setProperty("font-variant-ligatures", "none", "important");
+            valueBlock.style.setProperty("font-feature-settings", '"kern" 0', "important");
             valueBlock.style.fontSize = computed.fontSize;
             valueBlock.style.fontWeight = computed.fontWeight;
             valueBlock.style.color = computed.color;
             valueBlock.style.textAlign = computed.textAlign;
-            valueBlock.style.letterSpacing = computed.letterSpacing;
             valueBlock.style.boxSizing = computed.boxSizing;
             valueBlock.style.padding = computed.padding;
             valueBlock.style.width = "100%";
             valueBlock.style.minWidth = "0";
             valueBlock.style.lineHeight = "1.35";
             valueBlock.style.overflow = "visible";
-            valueBlock.style.whiteSpace = "nowrap";
+            valueBlock.style.whiteSpace = "pre-wrap";
             input.replaceWith(valueBlock);
           });
         }
@@ -2551,12 +3855,16 @@
     } catch (error) {
       actionStatus.textContent = "Could not export PDF: " + error.message;
     } finally {
+      updateWorkspaceScale();
       sheet.classList.remove("pdf-exporting");
       exportButton.disabled = false;
     }
   }
 
   document.getElementById("export-pdf").addEventListener("click", function () {
+    if (!validateFacilityInformation()) {
+      return;
+    }
     var missing = getMissingChecklistItems();
     if (!missing.required.length && !missing.conditional.length) {
       exportPortraitPdf();
@@ -2580,6 +3888,7 @@
       }
     });
     syncChecklistFromFeatures();
+    renderLegend();
     complianceDialog.close();
     exportPortraitPdf();
   });

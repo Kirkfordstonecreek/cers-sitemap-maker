@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#172b3b">
   <title>CERS HMBP Site Map Maker</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
@@ -13,7 +13,9 @@
     <div id="completion-banner" class="completion-banner" role="status" hidden>
       All 10 HSC § 25505(a)(2) Requirements Complete — Ready to Export!
     </div>
+    <div id="facility-validation-banner" class="facility-validation-banner" role="alert" hidden></div>
     <div id="completion-fireworks" class="completion-fireworks" aria-hidden="true" hidden></div>
+    <div id="workspace-stage" class="workspace-stage">
     <aside class="tool-panel left-panel" aria-labelledby="map-tools-title">
       <header class="panel-heading">
         <p class="eyebrow">CERS HMBP</p>
@@ -111,6 +113,7 @@
           <div class="map-frame">
             <div id="map" role="application" aria-label="Satellite site map" tabindex="0">
             </div>
+            <canvas id="pdf-map-snapshot" hidden aria-hidden="true"></canvas>
             <div id="lock-badge" class="lock-badge" hidden>Map view locked</div>
             <div id="north-arrow" class="north-arrow" aria-label="North">
               <span id="north-arrow-needle">
@@ -129,6 +132,13 @@
           <h3 id="legend-heading">KEY / LEGEND</h3>
           <p id="legend-placeholder">Symbols and zones placed on the map will appear here automatically</p>
           <div id="legend-entries" class="legend-entries" hidden></div>
+          <template id="legend-not-present-template">
+            <div class="legend-entry">
+              <span class="legend-swatch legend-not-present-swatch" aria-hidden="true">Ø</span>
+              <span class="legend-label"></span>
+              <span class="legend-amount"></span>
+            </div>
+          </template>
         </section>
 
         <footer class="title-block" aria-label="Blueprint title block">
@@ -265,6 +275,7 @@
         <p id="action-status" class="help-text action-status" role="status" aria-live="polite"></p>
       </section>
     </aside>
+    </div>
   </main>
 
   <dialog id="compliance-dialog" class="compliance-dialog" aria-labelledby="compliance-heading">

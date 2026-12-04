@@ -6,7 +6,7 @@
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   --ink: #172b3b;
-  --muted: #647687;
+  --muted: #526575;
   --line: #cbd5dc;
   --accent: #167c80;
   --accent-dark: #11666a;
@@ -18,7 +18,7 @@
 }
 
 body {
-  min-width: 760px;
+  min-width: 0;
   min-height: 100vh;
   margin: 0;
 }
@@ -41,19 +41,35 @@ textarea:focus-visible {
 }
 
 .workspace {
-  display: grid;
-  grid-template-columns: minmax(250px, 290px) minmax(816px, 1fr) minmax(250px, 290px);
-  gap: 20px;
-  align-items: start;
+  position: relative;
   min-height: 100vh;
-  padding: 20px;
+  padding: max(20px, env(safe-area-inset-top))
+    max(20px, env(safe-area-inset-right))
+    max(20px, env(safe-area-inset-bottom))
+    max(20px, env(safe-area-inset-left));
+}
+
+.workspace-stage {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  gap: 20px;
+  width: max-content;
+  margin: 0 auto;
+  transform-origin: top center;
+}
+
+.left-panel,
+.right-panel {
+  width: 250px;
+  flex: 0 0 250px;
 }
 
 .tool-panel {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  padding: 20px;
+  gap: 11px;
+  padding: 16px;
   border: 1px solid #d5dee4;
   border-radius: 12px;
   background: var(--panel);
@@ -83,20 +99,22 @@ textarea:focus-visible {
 }
 
 .panel-section {
-  padding: 15px 0 0;
+  padding: 10px 0 0;
   border-top: 1px solid #e3e9ed;
 }
 
 .panel-section h2 {
-  margin: 0 0 11px;
-  font-size: 0.91rem;
-  line-height: 1.3;
+  margin: 0 0 7px;
+  color: #172b3b;
+  font-size: 16px;
+  font-weight: 750;
+  line-height: 1.2;
 }
 
 .help-text {
-  color: var(--muted);
-  font-size: 0.75rem;
-  line-height: 1.45;
+  color: #526575;
+  font-size: 12.5px;
+  line-height: 1.35;
 }
 
 .address-form {
@@ -118,6 +136,7 @@ textarea:focus-visible {
   border: 1px solid #b9c7d0;
   border-radius: 6px;
   color: var(--ink);
+  font-size: 13.5px;
 }
 
 .address-results {
@@ -141,7 +160,8 @@ textarea:focus-visible {
   background: #fff;
   color: #233d4d;
   cursor: pointer;
-  font-size: 0.72rem;
+  font-size: 13.5px;
+  font-weight: 700;
   line-height: 1.35;
   text-align: left;
 }
@@ -170,6 +190,7 @@ textarea:focus-visible {
   border: 1px solid var(--accent);
   background: var(--accent);
   color: #fff;
+  font-size: 13.5px;
 }
 
 .primary-button:hover,
@@ -205,7 +226,7 @@ textarea:focus-visible {
 
 .progress-count {
   color: var(--accent-dark);
-  font-size: 0.79rem;
+  font-size: 12.5px;
   font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
@@ -228,7 +249,7 @@ textarea:focus-visible {
   border: 1px solid #bdcbd3;
   background: #f7f9fa;
   color: var(--ink);
-  font-size: 0.72rem;
+  font-size: 13.5px;
 }
 
 .secondary-button:hover:not(:disabled) {
@@ -245,7 +266,7 @@ textarea:focus-visible {
 .toggle-section {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 10px;
 }
 
 .toggle-control {
@@ -263,14 +284,16 @@ textarea:focus-visible {
 }
 
 .toggle-control strong {
-  font-size: 0.76rem;
+  color: #233d4d;
+  font-size: 13.5px;
+  font-weight: 750;
   line-height: 1.35;
 }
 
 .toggle-control small {
   margin-top: 3px;
   color: var(--muted);
-  font-size: 0.67rem;
+  font-size: 12.5px;
 }
 
 .toggle-control input {
@@ -370,13 +393,13 @@ textarea:focus-visible {
 }
 
 .checklist-help {
-  margin: -2px 0 12px;
+  margin: -2px 0 8px;
 }
 
 .checklist-group-title {
-  margin: 11px 0 7px;
-  color: #536978;
-  font-size: 0.68rem;
+  margin: 8px 0 4px;
+  color: #40586a;
+  font-size: 12.5px;
   font-weight: 800;
   letter-spacing: 0.07em;
   text-transform: uppercase;
@@ -390,7 +413,7 @@ textarea:focus-visible {
 .checklist {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 4px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -400,10 +423,10 @@ textarea:focus-visible {
   display: flex;
   align-items: flex-start;
   gap: 8px;
-  color: #304656;
+  color: #263f50;
   cursor: pointer;
-  font-size: 0.71rem;
-  line-height: 1.35;
+  font-size: 12.5px;
+  line-height: 1.25;
 }
 
 .checklist input {
@@ -438,7 +461,7 @@ textarea:focus-visible {
   background: #fff;
   color: #536978;
   cursor: pointer;
-  font-size: 0.6rem;
+  font-size: 13.5px;
   font-weight: 700;
   line-height: 1.2;
 }
@@ -458,6 +481,8 @@ textarea:focus-visible {
 .sheet-stage {
   display: flex;
   justify-content: center;
+  width: 780px;
+  flex: 0 0 780px;
   min-width: 0;
 }
 
@@ -466,8 +491,8 @@ textarea:focus-visible {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  width: 8.5in;
-  height: 11in;
+  width: 780px;
+  height: 1009.41px;
   flex: 0 0 auto;
   padding: 0.15in 0.43in;
   overflow: hidden;
@@ -492,14 +517,18 @@ textarea:focus-visible {
 
 .map-section {
   display: flex;
-  flex: 0 0 auto;
+  min-height: 0;
+  width: 100%;
+  flex: 1 1 0;
   justify-content: center;
 }
 
 .map-frame {
   position: relative;
   width: 100%;
-  aspect-ratio: 1;
+  height: 100%;
+  min-height: 380px;
+  flex: 1 1 auto;
   border: 1.5px solid #233d4d;
   background: #d7e1e2;
   isolation: isolate;
@@ -510,6 +539,13 @@ textarea:focus-visible {
   width: 100%;
   height: 100%;
   background: #d7e1e2;
+}
+
+.pdf-map-snapshot-image {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
 }
 
 .map-locked .leaflet-control-zoom {
@@ -609,27 +645,30 @@ textarea:focus-visible {
 
 .legend-box {
   display: flex;
-  min-height: 0.65in;
-  flex: 1 1 auto;
+  height: auto;
+  flex: 0 0 auto;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   justify-content: center;
-  padding: 6px 12px;
+  overflow: visible;
+  padding: 8px 12px 10px;
   border: 1.5px solid #233d4d;
   text-align: center;
 }
 
 .legend-box h3 {
-  margin: 0 0 4px;
-  font-size: 0.72rem;
+  position: static;
+  margin: 0 0 6px 0;
+  font-size: 12.5px;
   letter-spacing: 0.13em;
+  text-align: center;
 }
 
 .legend-box p {
   max-width: 360px;
   margin: 0;
-  color: #687986;
-  font-size: 0.75rem;
+  color: #526575;
+  font-size: 11.5px;
   line-height: 1.45;
 }
 
@@ -637,7 +676,8 @@ textarea:focus-visible {
   display: grid;
   width: 100%;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 3px 14px;
+  grid-auto-flow: row;
+  gap: 4px 14px;
   text-align: left;
 }
 
@@ -648,12 +688,22 @@ textarea:focus-visible {
 .legend-entry {
   display: grid;
   min-width: 0;
+  min-height: 15px;
   grid-template-columns: 24px 1fr auto;
   align-items: center;
   column-gap: 8px;
-  color: #304656;
-  font-size: 10.5px;
-  line-height: 1.2;
+  color: #263f50;
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+
+.legend-not-present-swatch {
+  border-color: #7a8790 !important;
+  border-radius: 50%;
+  background: #e8ecef;
+  color: #697780;
+  font-size: 10px;
+  font-weight: 800;
 }
 
 .legend-swatch {
@@ -746,7 +796,8 @@ textarea:focus-visible {
   min-width: 0;
   flex-direction: column;
   justify-content: center;
-  padding: 2px 7px 1px;
+  gap: 2px;
+  padding: 3px 7px;
   border-right: 1px solid #c8d2d9;
   border-bottom: 1px solid #c8d2d9;
 }
@@ -832,21 +883,21 @@ textarea:focus-visible {
 
 .phase-placeholder {
   position: relative;
-  min-height: 114px;
-  padding: 18px 14px 13px;
+  min-height: 0;
+  padding: 12px 12px 10px;
   border: 1px dashed #b9c8d1;
   border-radius: 8px;
   background: #f8fafb;
 }
 
 .phase-placeholder h2 {
-  margin: 4px 0 6px;
+  margin: 2px 0 5px;
 }
 
 .phase-placeholder p {
   margin: 0;
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 12.5px;
   line-height: 1.4;
 }
 
@@ -861,7 +912,7 @@ textarea:focus-visible {
   gap: 9px;
   margin: 3px 0 8px;
   color: #304656;
-  font-size: 0.7rem;
+  font-size: 13.5px;
   font-weight: 750;
 }
 
@@ -910,11 +961,11 @@ textarea:focus-visible {
   padding: 4px 2px;
   border: 0;
   background: transparent;
-  color: #233d4d;
+  color: #203b4b;
   cursor: grab;
-  font-size: 0.68rem;
-  font-weight: 650;
-  line-height: 1.25;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.15;
   text-align: left;
 }
 
@@ -1004,9 +1055,9 @@ textarea:focus-visible {
   background: #fff;
   color: #233d4d;
   cursor: pointer;
-  font-size: 0.68rem;
-  font-weight: 650;
-  line-height: 1.25;
+  font-size: 13.5px;
+  font-weight: 700;
+  line-height: 1.15;
   text-align: left;
 }
 
@@ -1190,6 +1241,23 @@ textarea:focus-visible {
   hyphens: none;
 }
 
+.marker-note-pill,
+.zone-tooltip.feature-label-hazmatArea,
+.zone-tooltip.feature-label-stagingArea,
+.zone-tooltip.feature-label-loadingArea {
+  cursor: grab;
+}
+
+.marker-note-pill.user-label-dragging,
+.zone-tooltip.user-label-dragging {
+  cursor: grabbing;
+}
+
+.user-positioned-label {
+  outline: 1px dashed rgb(36 61 76 / 35%);
+  outline-offset: 2px;
+}
+
 .zone-tooltip {
   white-space: normal;
 }
@@ -1262,6 +1330,34 @@ textarea:focus-visible {
   line-height: 0.8;
 }
 
+.leaflet-popup-content-wrapper {
+  width: 275px !important;
+  max-width: 285px !important;
+  border-radius: 10px !important;
+}
+
+.leaflet-popup-content {
+  width: auto !important;
+  margin: 14px 16px !important;
+  box-sizing: border-box;
+}
+
+.label-position-reset {
+  margin: 0 0 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #126e69;
+  cursor: pointer;
+  font-size: 0.68rem;
+  font-weight: 700;
+  text-decoration: underline;
+}
+
+.label-position-reset:hover {
+  color: #0c514e;
+}
+
 .leaflet-popup.feature-popup-draggable {
   cursor: grab;
 }
@@ -1291,17 +1387,20 @@ textarea:focus-visible {
 }
 
 .feature-editor-field textarea {
-  min-height: 31px;
-  padding: 5px 7px;
+  height: 44px;
+  min-height: 44px;
+  padding: 7px 10px;
+  box-sizing: border-box;
+  overflow: hidden;
+  resize: none;
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
   border: 1px solid #bdcbd3;
   border-radius: 4px;
   color: #172b3b;
-  font-size: 0.74rem;
-  line-height: 1.25;
-  white-space: pre;
-  resize: none;
-  overflow-x: auto;
-  overflow-y: hidden;
+  font-size: 0.6rem;
+  line-height: 1.4;
 }
 
 .feature-editor-field textarea.has-spellcheck-suggestion {
@@ -1312,15 +1411,117 @@ textarea:focus-visible {
 }
 
 .feature-editor-input-row {
-  display: flex;
-  align-items: stretch;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
   gap: 5px;
   width: 100%;
 }
 
 .feature-editor-input-row textarea {
-  flex: 1 1 auto;
+  grid-column: 1 / -1;
   min-width: 0;
+  width: 100%;
+}
+
+.feature-editor-input-row .feature-done-button {
+  grid-column: 2;
+}
+
+.facility-validation-banner {
+  position: fixed;
+  z-index: 30002;
+  top: 16px;
+  left: 50%;
+  max-width: min(620px, calc(100vw - 24px));
+  padding: 11px 16px;
+  border: 1px solid #d88a81;
+  border-radius: 8px;
+  background: #fff2f0;
+  box-shadow: 0 4px 18px rgb(83 28 24 / 22%);
+  color: #8f3028;
+  font-size: 0.9rem;
+  font-weight: 700;
+  text-align: center;
+  transform: translateX(-50%);
+}
+
+.facility-validation-banner[hidden] {
+  display: none !important;
+}
+
+.title-field input.validation-error {
+  border: 1px solid #bd493d !important;
+  box-shadow: 0 0 0 2px rgb(189 73 61 / 18%);
+}
+
+.marker-ripple {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.leaflet-marker-icon.marker-ripple-container {
+  width: 0 !important;
+  height: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  pointer-events: none !important;
+}
+
+.marker-ripple::before,
+.marker-ripple::after {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 12px;
+  height: 12px;
+  border: 2px solid var(--ripple-color);
+  border-radius: 50%;
+  content: "";
+  animation: marker-ripple-expand 0.75s ease-out both;
+}
+
+.marker-ripple::after {
+  animation-duration: 0.63s;
+  animation-delay: 0.12s;
+}
+
+@keyframes marker-ripple-expand {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(10);
+  }
+}
+
+.polygon-leader-overlay {
+  position: absolute;
+  z-index: 450;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.polygon-leader-halo {
+  fill: none;
+  stroke: #fff;
+  stroke-linecap: round;
+  stroke-width: 4px;
+}
+
+.polygon-leader-line {
+  fill: none;
+  stroke-linecap: round;
+  stroke-width: 1.5px;
 }
 
 .spellcheck-suggestion {
@@ -1452,7 +1653,7 @@ textarea:focus-visible {
   border: 1px solid #b9c8d1;
   background: #fff;
   color: #193444;
-  font-size: 0.77rem;
+  font-size: 13.5px;
   text-align: left;
 }
 
@@ -1602,7 +1803,8 @@ textarea:focus-visible {
 .blueprint-sheet.pdf-exporting .leaflet-control-zoom,
 .blueprint-sheet.pdf-exporting .vertex-handle-icon,
 .blueprint-sheet.pdf-exporting .leaflet-popup,
-.blueprint-sheet.pdf-exporting .lock-badge {
+.blueprint-sheet.pdf-exporting .lock-badge,
+.blueprint-sheet.pdf-exporting .marker-ripple {
   visibility: hidden !important;
 }
 
@@ -1625,18 +1827,6 @@ textarea:focus-visible {
   clip-path: inset(50%);
 }
 
-@media (max-width: 1360px) {
-  .workspace {
-    grid-template-columns: 250px minmax(816px, 1fr) 250px;
-    gap: 14px;
-    padding: 14px;
-  }
-
-  .tool-panel {
-    padding: 16px;
-  }
-}
-
 @media print {
   @page {
     size: letter portrait;
@@ -1649,9 +1839,13 @@ textarea:focus-visible {
   }
 
   .workspace {
-    display: block;
     min-height: 0;
     padding: 0;
+  }
+
+  .workspace-stage {
+    transform: none !important;
+    margin: 0 auto !important;
   }
 
   .tool-panel {
