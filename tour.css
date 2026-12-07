@@ -1,0 +1,148 @@
+.mapmaker-tour-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 5px 10px;
+  border: 1px solid #2b4c65;
+  border-radius: 999px;
+  background: #f0f6fa;
+  color: #172b3b;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.mapmaker-tour-trigger:hover {
+  background: #dcebf5;
+  border-color: #167c80;
+}
+
+.mapmaker-tour-trigger:focus-visible {
+  outline: 2px solid #167c80;
+  outline-offset: 2px;
+}
+
+.mapmaker-tour-shield {
+  position: fixed;
+  inset: 0;
+  z-index: 9998;
+  background: transparent;
+}
+
+.mapmaker-tour-spotlight {
+  position: fixed;
+  z-index: 9999;
+  border: 2px solid #f8d45c;
+  border-radius: 8px;
+  box-shadow: 0 0 0 9999px rgba(15, 29, 41, 0.72), 0 0 0 4px rgba(248, 212, 92, 0.28);
+  pointer-events: none;
+  transition: top 0.22s ease, left 0.22s ease, width 0.22s ease, height 0.22s ease;
+}
+
+.mapmaker-tour-card {
+  position: fixed;
+  z-index: 10000;
+  width: min(310px, calc(100vw - 24px));
+  padding: 14px 16px;
+  border: 1px solid #cfdbe3;
+  border-radius: 10px;
+  background: #ffffff;
+  color: #172b3b;
+  box-shadow: 0 14px 32px rgba(12, 24, 36, 0.34);
+  font-family: "Segoe UI", Arial, sans-serif;
+  transition: top 0.22s ease, left 0.22s ease;
+}
+
+.mapmaker-tour-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.mapmaker-tour-step-pill {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #167c80;
+}
+
+.mapmaker-tour-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: #142a39;
+}
+
+.mapmaker-tour-body {
+  margin: 0 0 14px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #294152;
+}
+
+.mapmaker-tour-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mapmaker-tour-nav {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.mapmaker-tour-btn {
+  padding: 6px 12px;
+  border-radius: 6px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.mapmaker-tour-btn:focus-visible {
+  outline: 2px solid #167c80;
+  outline-offset: 2px;
+}
+
+.mapmaker-tour-skip {
+  border: none;
+  background: transparent;
+  color: #546c7d;
+  padding-left: 2px;
+  padding-right: 6px;
+}
+
+.mapmaker-tour-skip:hover {
+  color: #142a39;
+  text-decoration: underline;
+}
+
+.mapmaker-tour-back {
+  border: 1px solid #c3d2dc;
+  background: #f5f8fa;
+  color: #172b3b;
+}
+
+.mapmaker-tour-back:hover {
+  background: #e8eff4;
+}
+
+.mapmaker-tour-next {
+  border: 1px solid #146a6e;
+  background: #167c80;
+  color: #ffffff;
+}
+
+.mapmaker-tour-next:hover {
+  background: #12666a;
+}

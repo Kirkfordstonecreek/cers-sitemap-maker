@@ -7,6 +7,7 @@
   <title>CERS HMBP Site Map Maker</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
   <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="tour.css">
 </head>
 <body>
   <main class="workspace">
@@ -271,7 +272,7 @@
         <button id="save-project" class="action-button" type="button">Save Progress</button>
         <button id="load-project" class="action-button" type="button">Load Map</button>
         <input id="project-file" type="file" accept=".json,application/json" hidden>
-        <button id="export-pdf" class="action-button export-button" type="button">Export Portrait PDF</button>
+        <button id="export-pdf" class="action-button export-button" type="button">Export to PDF</button>
         <p id="action-status" class="help-text action-status" role="status" aria-live="polite"></p>
       </section>
     </aside>
@@ -298,5 +299,6 @@
   <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
   <script src="app.js"></script>
+  <script src="tour.js"></script>
 </body>
 </html>
