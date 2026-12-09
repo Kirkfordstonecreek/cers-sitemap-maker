@@ -16,7 +16,7 @@
     {
       selector: 'section[aria-labelledby="zones-heading"]',
       title: "3. Draw Zones & Streets",
-      html: "You will use these tools to outline areas like hazmat storage or staging zones, and to label nearby streets."
+      html: "You will click points on the map to create a perimeter around areas like hazmat storage or staging zones, and place labels for nearby streets."
     },
     {
       selector: ".checklist-section",

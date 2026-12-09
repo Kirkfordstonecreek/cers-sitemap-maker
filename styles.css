@@ -441,6 +441,18 @@ textarea:focus-visible {
   opacity: 1;
 }
 
+.conditional-help {
+  margin: -2px 0 7px;
+}
+
+.checklist-section .checklist li {
+  cursor: pointer;
+}
+
+.checklist-section .checklist label {
+  cursor: pointer;
+}
+
 .conditional-checklist-item {
   display: flex;
   align-items: center;
@@ -750,6 +762,18 @@ textarea:focus-visible {
   );
 }
 
+.legend-custom-zone-swatch {
+  border-style: dotted;
+  background-color: #d8c8ed;
+}
+
+.legend-custom-line-swatch {
+  width: 14px;
+  height: 3px;
+  border: 0;
+  background: #d04f91;
+}
+
 .legend-adjacent-street-swatch {
   width: 12px;
   height: 7px;
@@ -1032,6 +1056,16 @@ textarea:focus-visible {
   gap: 6px;
 }
 
+.custom-tools-divider {
+  height: 1px;
+  margin: 3px 0;
+  background: #dfe6ea;
+}
+
+.custom-tool-row .tool-button {
+  font-weight: 650;
+}
+
 .zone-tool-row {
   display: flex;
   align-items: stretch;
@@ -1092,6 +1126,33 @@ textarea:focus-visible {
 .tool-button:hover {
   border-color: var(--accent);
   background: #eef8f7;
+}
+
+.palette-drag-handle.is-guidance-highlight,
+.tool-button.is-guidance-highlight,
+.not-present-button.is-guidance-highlight {
+  position: relative;
+  z-index: 1;
+  border-color: #d89919;
+  outline: 2px solid rgb(232 171 48 / 55%);
+  outline-offset: 1px;
+  background: #fff1bd;
+  color: #573d0d;
+  animation: tool-guidance-pulse 650ms ease-in-out infinite;
+}
+
+@keyframes tool-guidance-pulse {
+  50% {
+    box-shadow: 0 0 0 5px rgb(232 171 48 / 28%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .palette-drag-handle.is-guidance-highlight,
+  .tool-button.is-guidance-highlight,
+  .not-present-button.is-guidance-highlight {
+    animation: none;
+  }
 }
 
 .drawing-status {

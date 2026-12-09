@@ -83,6 +83,7 @@
           <li><label><input type="checkbox" data-item="equipment"><span>Emergency response equipment</span></label></li>
         </ul>
         <h3 class="checklist-group-title conditional-heading">Conditional · If Present</h3>
+        <p class="help-text conditional-help">Place on map if present at your facility, or click Not Present.</p>
         <ul id="conditional-checklist" class="checklist">
           <li class="conditional-checklist-item">
             <label><input type="checkbox" data-item="loading"><span>Loading areas</span></label>
@@ -189,7 +190,7 @@
           <div class="palette-item">
             <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="access" aria-label="Drag Access / Exit Point marker onto map">Access / Exit Point</button>
             <div class="counter-control">
-              <button type="button" data-marker-remove="access" aria-label="Remove last Access / Exit Point" disabled>−</button>
+              <button type="button" data-marker-remove="access" title="Remove last placed" aria-label="Remove last Access / Exit Point" disabled>−</button>
               <span data-marker-count="access">0</span>
               <button type="button" data-marker-add="access" aria-label="Add Access / Exit Point">+</button>
             </div>
@@ -197,7 +198,7 @@
           <div class="palette-item">
             <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="equipment" aria-label="Drag Emergency Response Equipment marker onto map">Emergency Response Equipment</button>
             <div class="counter-control">
-              <button type="button" data-marker-remove="equipment" aria-label="Remove last Emergency Response Equipment" disabled>−</button>
+              <button type="button" data-marker-remove="equipment" title="Remove last placed" aria-label="Remove last Emergency Response Equipment" disabled>−</button>
               <span data-marker-count="equipment">0</span>
               <button type="button" data-marker-add="equipment" aria-label="Add Emergency Response Equipment">+</button>
             </div>
@@ -205,7 +206,7 @@
           <div class="palette-item">
             <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="shutoff" aria-label="Drag Emergency Shutoff marker onto map">Emergency Shutoff</button>
             <div class="counter-control">
-              <button type="button" data-marker-remove="shutoff" aria-label="Remove last Emergency Shutoff" disabled>−</button>
+              <button type="button" data-marker-remove="shutoff" title="Remove last placed" aria-label="Remove last Emergency Shutoff" disabled>−</button>
               <span data-marker-count="shutoff">0</span>
               <button type="button" data-marker-add="shutoff" aria-label="Add Emergency Shutoff">+</button>
             </div>
@@ -213,7 +214,7 @@
           <div class="palette-item">
             <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="stormDrain" aria-label="Drag Storm Drain marker onto map">Storm Drain</button>
             <div class="counter-control">
-              <button type="button" data-marker-remove="stormDrain" aria-label="Remove last Storm Drain" disabled>−</button>
+              <button type="button" data-marker-remove="stormDrain" title="Remove last placed" aria-label="Remove last Storm Drain" disabled>−</button>
               <span data-marker-count="stormDrain">0</span>
               <button type="button" data-marker-add="stormDrain" aria-label="Add Storm Drain">+</button>
             </div>
@@ -221,7 +222,7 @@
           <div class="palette-item">
             <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="sewerDrain" aria-label="Drag Sewer Drain marker onto map">Sewer Drain</button>
             <div class="counter-control">
-              <button type="button" data-marker-remove="sewerDrain" aria-label="Remove last Sewer Drain" disabled>−</button>
+              <button type="button" data-marker-remove="sewerDrain" title="Remove last placed" aria-label="Remove last Sewer Drain" disabled>−</button>
               <span data-marker-count="sewerDrain">0</span>
               <button type="button" data-marker-add="sewerDrain" aria-label="Add Sewer Drain">+</button>
             </div>
@@ -229,7 +230,7 @@
           <div class="palette-item">
             <button type="button" class="palette-drag-handle" draggable="true" data-marker-type="flowArrow" aria-label="Drag Drain Flow Arrow marker onto map">Drain Flow Arrow</button>
             <div class="counter-control">
-              <button type="button" data-marker-remove="flowArrow" aria-label="Remove last Drain Flow Arrow" disabled>−</button>
+              <button type="button" data-marker-remove="flowArrow" title="Remove last placed" aria-label="Remove last Drain Flow Arrow" disabled>−</button>
               <span data-marker-count="flowArrow">0</span>
               <button type="button" data-marker-add="flowArrow" aria-label="Add Drain Flow Arrow">+</button>
             </div>
@@ -260,6 +261,15 @@
             <button type="button" class="tool-button" id="add-street-label">Adjacent Street</button>
             <button type="button" class="clear-zone-button" data-clear-type="adjacentStreet" title="Clear" aria-label="Clear placed Adjacent Street items" disabled>×</button>
           </div>
+          <div class="custom-tools-divider" aria-hidden="true"></div>
+          <div class="zone-tool-row custom-tool-row">
+            <button type="button" class="tool-button" data-draw-type="customZone">Custom Zone</button>
+            <button type="button" class="clear-zone-button" data-clear-type="customZone" title="Clear" aria-label="Clear placed Custom Zone items" disabled>×</button>
+          </div>
+          <div class="zone-tool-row custom-tool-row">
+            <button type="button" class="tool-button" data-draw-type="customLine">Custom Line</button>
+            <button type="button" class="clear-zone-button" data-clear-type="customLine" title="Clear" aria-label="Clear placed Custom Line items" disabled>×</button>
+          </div>
         </div>
         <p id="drawing-status" class="help-text drawing-status" role="status" aria-live="polite"></p>
         <div id="drawing-actions" class="drawing-actions" hidden>
@@ -281,7 +291,7 @@
 
   <dialog id="compliance-dialog" class="compliance-dialog" aria-labelledby="compliance-heading">
     <h2 id="compliance-heading">Review site map requirements</h2>
-    <p id="compliance-intro">The following HSC 25505(a)(2) items are not complete:</p>
+    <p id="compliance-intro">The following HSC 25505(a)(2) items are not complete. Use the instructions below to add each item or confirm conditional items are not present.</p>
     <ul id="compliance-missing-items" class="compliance-missing-items"></ul>
     <p id="compliance-required-warning" class="compliance-required-warning" hidden>
       Required items must be shown on the map before PDF export. They cannot be confirmed as absent.

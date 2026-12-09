@@ -52,6 +52,9 @@
   var popupDragMoveHandler = null;
   var popupDragUpHandler = null;
   var editingFeature = null;
+  var guidanceHighlightTimers = new Map();
+  var drawingStatusTimer = null;
+  var pendingComplianceMissing = null;
 
   if (!window.L || typeof L.map !== "function") {
     addressStatus.textContent = "The map library could not be loaded. Check your internet connection and reload.";
@@ -80,6 +83,16 @@
     bearing: 0,
     touchRotate: false,
     attributionControl: true
+  });
+
+  map.on("dblclick", function (event) {
+    if (!drawMode) {
+      return;
+    }
+    if (event.originalEvent) {
+      L.DomEvent.stop(event.originalEvent);
+    }
+    finishDrawing();
   });
   var movementMethods = {
     panBy: map.panBy,
@@ -618,6 +631,19 @@
       color: "#344957",
       defaultLabel: ""
     },
+    customZone: {
+      label: "Custom Zone",
+      geometry: "polygon",
+      color: "#7651a5",
+      fill: "#d8c8ed",
+      defaultLabel: "Custom Zone"
+    },
+    customLine: {
+      label: "Custom Line",
+      geometry: "line",
+      color: "#d04f91",
+      defaultLabel: "Custom Line"
+    },
     adjacentStreet: {
       label: "Adjacent Street",
       geometry: "point",
@@ -655,6 +681,8 @@
     "stagingArea",
     "loadingArea",
     "internalRoad",
+    "customZone",
+    "customLine",
     "adjacentStreet"
   ];
   var featureSequence = 0;
@@ -664,6 +692,81 @@
   var legendPlaceholder = document.getElementById("legend-placeholder");
   var legendEntries = document.getElementById("legend-entries");
   var legendNotPresentTemplate = document.getElementById("legend-not-present-template");
+  var checklistToolTargets = {
+    streets: ['#add-street-label'],
+    access: ['[data-marker-type="access"]'],
+    staging: ['[data-draw-type="stagingArea"]'],
+    hazmat: ['[data-draw-type="hazmatArea"]'],
+    equipment: ['[data-marker-type="equipment"]'],
+    loading: ['[data-draw-type="loadingArea"]'],
+    roads: ['[data-draw-type="internalRoad"]'],
+    drains: ['[data-marker-type="stormDrain"]', '[data-marker-type="sewerDrain"]'],
+    shutoffs: ['[data-marker-type="shutoff"]']
+  };
+
+  function highlightControls(selectors) {
+    var highlighted = new Set();
+    selectors.forEach(function (selector) {
+      document.querySelectorAll(selector).forEach(function (control) {
+        if (highlighted.has(control)) {
+          return;
+        }
+        highlighted.add(control);
+        control.classList.add("is-guidance-highlight");
+        if (guidanceHighlightTimers.has(control)) {
+          window.clearTimeout(guidanceHighlightTimers.get(control));
+        }
+        guidanceHighlightTimers.set(control, window.setTimeout(function () {
+          control.classList.remove("is-guidance-highlight");
+          guidanceHighlightTimers.delete(control);
+        }, 2500));
+      });
+    });
+  }
+
+  function highlightChecklistTools(key) {
+    highlightControls(checklistToolTargets[key] || []);
+  }
+
+  function showDrawingStatus(message, duration) {
+    drawingStatus.textContent = message;
+    if (drawingStatusTimer !== null) {
+      window.clearTimeout(drawingStatusTimer);
+    }
+    drawingStatusTimer = window.setTimeout(function () {
+      if (drawingStatus.textContent === message) {
+        drawingStatus.textContent = "";
+      }
+      drawingStatusTimer = null;
+    }, duration);
+  }
+
+  function showPlacedFeatureHint(feature) {
+    showDrawingStatus(
+      "Placed " + FEATURE_DEFINITIONS[feature.type].label +
+        ". Click any placed item on the map to open its popup to edit labels, adjust/rotate, or delete it.",
+      4500
+    );
+  }
+
+  ["required-checklist", "conditional-checklist"].forEach(function (id) {
+    var checklist = document.getElementById(id);
+    checklist.addEventListener("click", function (event) {
+      if (event.target.closest("[data-not-present]")) {
+        return;
+      }
+      var row = event.target.closest("li");
+      var input = row && row.querySelector("input[data-item]");
+      if (!input || input.getAttribute("data-item") === "north") {
+        return;
+      }
+      var wasChecked = event.target === input ? !input.checked : input.checked;
+      event.preventDefault();
+      if (!wasChecked) {
+        highlightChecklistTools(input.getAttribute("data-item"));
+      }
+    });
+  });
 
   function countFeatures(type) {
     return features.filter(function (feature) {
@@ -765,7 +868,7 @@
         notPresent[key] = false;
       }
       input.checked = isPresent || Boolean(notPresent[key]);
-      input.disabled = true;
+      input.disabled = key === "north";
       var notPresentButton = document.querySelector('[data-not-present="' + key + '"]');
       if (notPresentButton) {
         notPresentButton.disabled = isPresent;
@@ -784,72 +887,96 @@
     });
   });
 
+  function appendLegendEntry(type, matchingFeatures, labelText) {
+    var definition = FEATURE_DEFINITIONS[type];
+    var count = matchingFeatures.length;
+    var entry = document.createElement("div");
+    entry.className = "legend-entry";
+    var symbol = document.createElement("span");
+    symbol.className = "legend-swatch";
+    symbol.style.borderColor = definition.color;
+    if (definition.geometry === "polygon") {
+      symbol.classList.add("legend-area-swatch");
+      if (type === "hazmatArea") {
+        symbol.classList.add("legend-hazmat-swatch");
+      } else if (type === "customZone") {
+        symbol.classList.add("legend-custom-zone-swatch");
+        symbol.style.backgroundColor = definition.fill;
+      } else {
+        symbol.style.backgroundColor = definition.fill;
+      }
+    } else if (definition.geometry === "line") {
+      symbol.classList.add(
+        type === "customLine" ? "legend-custom-line-swatch" : "legend-road-swatch"
+      );
+      symbol.style.backgroundColor = definition.color;
+    } else if (type === "adjacentStreet") {
+      symbol.classList.add("legend-adjacent-street-swatch");
+    } else {
+      symbol.classList.add("legend-point-swatch");
+      symbol.style.backgroundColor = definition.color;
+      symbol.textContent = definition.code || (type === "flowArrow" ? "↑" : "");
+    }
+    var label = document.createElement("span");
+    label.className = "legend-label";
+    var notes = matchingFeatures
+      .map(function (feature) {
+        if (definition.geometry === "point" && type !== "adjacentStreet") {
+          return feature.note.trim();
+        }
+        var customLabel = feature.label.trim();
+        return customLabel && customLabel !== (definition.defaultLabel || "")
+          ? customLabel
+          : "";
+      })
+      .filter(function (value) {
+        return value;
+      });
+    label.textContent = labelText || (definition.label +
+      (notes.length
+        ? " (" + (function () {
+          var summary = notes.join(", ");
+          return summary.length > 42
+            ? summary.slice(0, 42).replace(/\s+$/, "") + "…"
+            : summary;
+        }()) + ")"
+        : ""));
+    var amount = document.createElement("span");
+    amount.className = "legend-amount";
+    amount.textContent = count > 1 ? "×" + count : "";
+    entry.appendChild(symbol);
+    entry.appendChild(label);
+    entry.appendChild(amount);
+    legendEntries.appendChild(entry);
+  }
+
   function renderLegend() {
     syncChecklistFromFeatures();
     legendEntries.replaceChildren();
     var shown = 0;
     LEGEND_ORDER.forEach(function (type) {
-      var definition = FEATURE_DEFINITIONS[type];
-      var count = countFeatures(type);
-      if (!count) {
+      var matchingFeatures = features.filter(function (feature) {
+        return feature.type === type;
+      });
+      if (!matchingFeatures.length) {
         return;
       }
-
-      var entry = document.createElement("div");
-      entry.className = "legend-entry";
-      var symbol = document.createElement("span");
-      symbol.className = "legend-swatch";
-      symbol.style.borderColor = definition.color;
-      if (definition.geometry === "polygon") {
-        symbol.classList.add("legend-area-swatch");
-        if (type === "hazmatArea") {
-          symbol.classList.add("legend-hazmat-swatch");
-        } else {
-          symbol.style.backgroundColor = definition.fill;
-        }
-      } else if (definition.geometry === "line") {
-        symbol.classList.add("legend-road-swatch");
-      } else if (type === "adjacentStreet") {
-        symbol.classList.add("legend-adjacent-street-swatch");
-      } else {
-        symbol.classList.add("legend-point-swatch");
-        symbol.style.backgroundColor = definition.color;
-        symbol.textContent = definition.code || (type === "flowArrow" ? "↑" : "");
-      }
-      var label = document.createElement("span");
-      label.className = "legend-label";
-      var notes = features
-        .filter(function (feature) {
-          return feature.type === type;
-        })
-        .map(function (feature) {
-          if (definition.geometry === "point" && type !== "adjacentStreet") {
-            return feature.note.trim();
+      if (type === "customZone" || type === "customLine") {
+        var groups = new Map();
+        matchingFeatures.forEach(function (feature) {
+          var label = feature.label.trim() || FEATURE_DEFINITIONS[type].defaultLabel;
+          if (!groups.has(label)) {
+            groups.set(label, []);
           }
-          var customLabel = feature.label.trim();
-          return customLabel && customLabel !== (definition.defaultLabel || "")
-            ? customLabel
-            : "";
-        })
-        .filter(function (value) {
-          return value;
+          groups.get(label).push(feature);
         });
-      label.textContent = definition.label +
-        (notes.length
-          ? " (" + (function () {
-            var summary = notes.join(", ");
-            return summary.length > 42
-              ? summary.slice(0, 42).replace(/\s+$/, "") + "…"
-              : summary;
-          }()) + ")"
-          : "");
-      var amount = document.createElement("span");
-      amount.className = "legend-amount";
-      amount.textContent = count > 1 ? "×" + count : "";
-      entry.appendChild(symbol);
-      entry.appendChild(label);
-      entry.appendChild(amount);
-      legendEntries.appendChild(entry);
+        groups.forEach(function (group, label) {
+          appendLegendEntry(type, group, label);
+          shown += 1;
+        });
+        return;
+      }
+      appendLegendEntry(type, matchingFeatures);
       shown += 1;
     });
     var absentItems = NOT_PRESENT_ITEMS.filter(function (key) {
@@ -1784,12 +1911,28 @@
         fillOpacity: 0.68
       };
     }
+    if (type === "customZone") {
+      return {
+        color: definition.color,
+        weight: 3,
+        dashArray: "2 5",
+        fillColor: definition.fill,
+        fillOpacity: 0.38
+      };
+    }
     if (type === "stagingArea" || type === "loadingArea") {
       return {
         color: definition.color,
         weight: 3,
         fillColor: definition.fill,
         fillOpacity: 0.3
+      };
+    }
+    if (type === "customLine") {
+      return {
+        color: definition.color,
+        weight: 5,
+        lineCap: "round"
       };
     }
     return {
@@ -1935,6 +2078,9 @@
     features.push(feature);
     updateMarkerCounters();
     renderLegend();
+    if (options.reminder !== false) {
+      showPlacedFeatureHint(feature);
+    }
     if (options.ripple) {
       triggerPlacementRipple(feature);
     }
@@ -2572,8 +2718,12 @@
     streetPlacementMode = active;
     mapElement.classList.toggle("map-place-street", active);
     streetPlacementBadge.hidden = !active;
+    if (drawingStatusTimer !== null) {
+      window.clearTimeout(drawingStatusTimer);
+      drawingStatusTimer = null;
+    }
     drawingStatus.textContent = active
-      ? "Click on a road to place an Adjacent Street label. Press Escape to cancel."
+      ? "Click on the map to place the street label. Then click the placed text to edit or rotate it. Press Escape to cancel."
       : "";
   }
 
@@ -2592,6 +2742,10 @@
     }
     if (streetPlacementMode) {
       setStreetPlacementMode(false);
+    }
+    if (drawingStatusTimer !== null) {
+      window.clearTimeout(drawingStatusTimer);
+      drawingStatusTimer = null;
     }
     map.closePopup();
     drawMode = { type: type, points: [] };
@@ -2654,17 +2808,18 @@
       clearEditingVertices();
     }
     var isPolygon = definition.geometry === "polygon";
+    var isPolyline = definition.geometry === "line";
     var drawingVertex = L.circleMarker(event.latlng, {
       radius: 5,
       color: "#142a39",
       weight: 2,
       fillColor: definition.color,
       fillOpacity: 1,
-      interactive: isPolygon
+      interactive: isPolygon || isPolyline
     }).addTo(map);
-    if (isPolygon) {
+    if (isPolygon || isPolyline) {
       drawingVertex.on("mouseover", function (vertexEvent) {
-        if (!drawMode || drawMode.points.length < 3) {
+        if (!drawMode || (isPolygon && drawMode.points.length < 3)) {
           return;
         }
         drawingVertex.setStyle({ radius: 8, color: "#ffffff", weight: 3 });
@@ -2675,7 +2830,10 @@
         drawingFinishHint.hidden = true;
       });
       drawingVertex.on("click", function (vertexEvent) {
-        if (!drawMode || drawMode.points.length < 3) {
+        if (!drawMode ||
+            (isPolygon && drawMode.points.length < 3) ||
+            (isPolyline && (drawMode.points.length < 2 ||
+              drawingVertexLayers.indexOf(drawingVertex) !== drawingVertexLayers.length - 1))) {
           return;
         }
         if (vertexEvent.originalEvent) {
@@ -2806,6 +2964,7 @@
   function collectProject() {
     migrateLegacyLabelOffsets();
     var center = map.getCenter();
+    var serializedFeatures = features.map(featureProjectData);
     var fields = {};
     Object.keys(titleInputs).forEach(function (key) {
       fields[key] = key === "cersId"
@@ -2836,7 +2995,15 @@
         drains: notPresent.drains,
         shutoffs: notPresent.shutoffs
       },
-      features: features.map(featureProjectData)
+      features: serializedFeatures.filter(function (feature) {
+        return feature.type !== "customZone" && feature.type !== "customLine";
+      }),
+      customZones: serializedFeatures.filter(function (feature) {
+        return feature.type === "customZone";
+      }),
+      customLines: serializedFeatures.filter(function (feature) {
+        return feature.type === "customLine";
+      })
     };
   }
 
@@ -2883,7 +3050,9 @@
             return project.notPresent[key] === undefined ||
               typeof project.notPresent[key] === "boolean";
           }))) &&
-      (project.features === undefined || Array.isArray(project.features))
+      (project.features === undefined || Array.isArray(project.features)) &&
+      (project.customZones === undefined || Array.isArray(project.customZones)) &&
+      (project.customLines === undefined || Array.isArray(project.customLines))
     );
   }
 
@@ -2962,7 +3131,7 @@
         return L.latLng(Number(coordinate[0]), Number(coordinate[1]));
       });
     }
-    return addFeature(featureData.type, geometry, featureData);
+    return addFeature(featureData.type, geometry, featureData, { reminder: false });
   }
 
   projectFileInput.addEventListener("change", function () {
@@ -2978,8 +3147,15 @@
         if (!isValidProject(project)) {
           throw new Error("This file is not a supported CERS HMBP Site Map Maker project.");
         }
-        var savedFeatures = project.features || [];
-        if (!savedFeatures.every(isValidFeatureData)) {
+        var savedFeatures = (project.features || [])
+          .concat(project.customZones || [], project.customLines || []);
+        if (!savedFeatures.every(isValidFeatureData) ||
+            !(project.customZones || []).every(function (feature) {
+              return feature.type === "customZone";
+            }) ||
+            !(project.customLines || []).every(function (feature) {
+              return feature.type === "customLine";
+            })) {
           throw new Error("The project contains an invalid map element.");
         }
 
@@ -3051,12 +3227,22 @@
   }
 
   function showComplianceDialog(missing) {
+    pendingComplianceMissing = missing;
     complianceMissingItems.replaceChildren();
     missing.required.concat(missing.conditional).forEach(function (item) {
       var listItem = document.createElement("li");
-      listItem.textContent = item.key === "streets"
-        ? item.label + " — If your street is off the map, add an Adjacent Street along that edge, line it up with the road, and note which way it is (like ← Main St) so first responders can stay oriented."
-        : item.label;
+      var instructions = {
+        streets: "Use Adjacent Street on the right, then click the map to place the street label. Click the label to edit or rotate it.",
+        access: "Add an Access / Exit Point marker using + or drag it from the right panel onto the map.",
+        staging: "Choose Evacuation Staging Area on the right, click at least three boundary points, then finish the drawing.",
+        hazmat: "Choose Hazardous Material Handling & Storage Area on the right, click at least three boundary points, then finish the drawing.",
+        equipment: "Add an Emergency Response Equipment marker using + or drag it from the right panel onto the map.",
+        loading: "If present, draw a Loading Area with the right-panel tool. Otherwise, click Not Present beside Loading areas on the left.",
+        roads: "If present, draw an Internal Road with the right-panel tool. Otherwise, click Not Present beside Internal roads on the left.",
+        drains: "If present, add Storm Drain and/or Sewer Drain markers from the right panel. Otherwise, click Not Present beside Storm and sewer drains on the left.",
+        shutoffs: "If present, add an Emergency Shutoff marker from the right panel. Otherwise, click Not Present beside Emergency shutoffs on the left."
+      };
+      listItem.textContent = item.label + " — " + instructions[item.key];
       complianceMissingItems.appendChild(listItem);
     });
     complianceRequiredWarning.hidden = missing.required.length === 0;
@@ -3874,6 +4060,18 @@
   });
 
   document.getElementById("return-to-map").addEventListener("click", function () {
+    if (pendingComplianceMissing) {
+      var selectors = [];
+      pendingComplianceMissing.required.concat(pendingComplianceMissing.conditional)
+        .forEach(function (item) {
+          selectors = selectors.concat(checklistToolTargets[item.key] || []);
+          if (NOT_PRESENT_ITEMS.indexOf(item.key) !== -1) {
+            selectors.push('[data-not-present="' + item.key + '"]');
+          }
+        });
+      highlightControls(selectors);
+      pendingComplianceMissing = null;
+    }
     complianceDialog.close();
     mapElement.focus({ preventScroll: true });
   });
