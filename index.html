@@ -48,6 +48,14 @@
       </section>
 
       <section class="panel-section toggle-section" aria-label="Map display options">
+        <label class="toggle-control" for="satellite-toggle">
+          <span>
+            <strong>Show Satellite Imagery</strong>
+            <small>Turn off for a blank white floor-plan canvas</small>
+          </span>
+          <input id="satellite-toggle" type="checkbox" checked>
+          <span class="toggle-track" aria-hidden="true"></span>
+        </label>
         <label class="toggle-control" for="labels-toggle">
           <span>
             <strong>Show Street &amp; Road Labels</strong>
@@ -281,7 +289,8 @@
       <section class="panel-section project-actions" aria-label="Project actions">
         <button id="save-project" class="action-button" type="button">Save Progress</button>
         <button id="load-project" class="action-button" type="button">Load Map</button>
-        <input id="project-file" type="file" accept=".json,application/json" hidden>
+        <button id="clear-map" class="action-button clear-map-button" type="button">Clear Map</button>
+        <input id="project-file" type="file" accept=".html,.htm,.json,application/json,text/html" hidden>
         <button id="export-pdf" class="action-button export-button" type="button">Export to PDF</button>
         <p id="action-status" class="help-text action-status" role="status" aria-live="polite"></p>
       </section>
@@ -297,6 +306,7 @@
       Required items must be shown on the map before PDF export. They cannot be confirmed as absent.
     </p>
     <div class="compliance-dialog-actions">
+      <button id="export-anyway" class="secondary-button" type="button">Export Anyway</button>
       <button id="return-to-map" class="secondary-button" type="button">Return to Map</button>
       <button id="confirm-missing-export" class="primary-button compliance-confirm-button" type="button" hidden>
         Confirm Missing Conditional Items Do Not Exist &amp; Export

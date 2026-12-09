@@ -5,6 +5,7 @@
   var DEFAULT_ZOOM = 6;
   var PROJECT_FORMAT = "cers-hmbp-site-map";
   var PROJECT_VERSION = 1;
+  var AUTOSAVE_KEY = "cers-hmbp_autosave_v1";
 
   var mapElement = document.getElementById("map");
   var mapSnapshotCanvas = document.getElementById("pdf-map-snapshot");
@@ -16,6 +17,7 @@
   var northArrowNeedle = document.getElementById("north-arrow-needle");
   var markerSizeInput = document.getElementById("marker-size");
   var markerSizeValue = document.getElementById("marker-size-value");
+  var satelliteToggle = document.getElementById("satellite-toggle");
   var labelsToggle = document.getElementById("labels-toggle");
   var lockToggle = document.getElementById("lock-toggle");
   var lockBadge = document.getElementById("lock-badge");
@@ -55,6 +57,10 @@
   var guidanceHighlightTimers = new Map();
   var drawingStatusTimer = null;
   var pendingComplianceMissing = null;
+  var autoOpenedMarkerTypes = new Set();
+  var CUSTOM_COLORS = ["#1e293b", "#dc2626", "#2563eb", "#16a34a", "#9333ea"];
+  var autoSaveTimer = null;
+  var isApplyingProject = false;
 
   if (!window.L || typeof L.map !== "function") {
     addressStatus.textContent = "The map library could not be loaded. Check your internet connection and reload.";
@@ -276,6 +282,7 @@
     updateFeatureOrientations();
     updatePolygonLeaderLines();
     scheduleResolveLabelCollisions();
+    scheduleAutosave();
   });
 
   rotationSlider.addEventListener("input", function () {
@@ -311,10 +318,25 @@
   });
 
   labelsToggle.addEventListener("change", function () {
-    if (labelsToggle.checked) {
+    if (labelsToggle.checked && satelliteToggle.checked) {
       labelLayer.addTo(map);
     } else {
       map.removeLayer(labelLayer);
+    }
+    syncChecklistFromFeatures();
+  });
+
+  satelliteToggle.addEventListener("change", function () {
+    if (satelliteToggle.checked) {
+      imageryLayer.addTo(map);
+      if (labelsToggle.checked) {
+        labelLayer.addTo(map);
+      }
+      mapElement.style.backgroundColor = "";
+    } else {
+      map.removeLayer(labelLayer);
+      map.removeLayer(imageryLayer);
+      mapElement.style.backgroundColor = "#ffffff";
     }
     syncChecklistFromFeatures();
   });
@@ -863,7 +885,7 @@
       var relevantTypes = CHECKLIST_FEATURE_TYPES[key] || [];
       var isPresent = features.some(function (feature) {
         return relevantTypes.indexOf(feature.type) !== -1;
-      }) || (key === "streets" && labelsToggle.checked);
+      }) || (key === "streets" && labelsToggle.checked && satelliteToggle.checked);
       if (isPresent && Object.prototype.hasOwnProperty.call(notPresent, key)) {
         notPresent[key] = false;
       }
@@ -884,24 +906,29 @@
       notPresent[key] = !notPresent[key];
       syncChecklistFromFeatures();
       renderLegend();
+      scheduleAutosave();
     });
   });
 
   function appendLegendEntry(type, matchingFeatures, labelText) {
     var definition = FEATURE_DEFINITIONS[type];
+    var customFeature = (type === "customZone" || type === "customLine")
+      ? matchingFeatures[0]
+      : null;
+    var featureColor = customFeature ? customFeature.color : definition.color;
     var count = matchingFeatures.length;
     var entry = document.createElement("div");
     entry.className = "legend-entry";
     var symbol = document.createElement("span");
     symbol.className = "legend-swatch";
-    symbol.style.borderColor = definition.color;
+    symbol.style.borderColor = featureColor;
     if (definition.geometry === "polygon") {
       symbol.classList.add("legend-area-swatch");
       if (type === "hazmatArea") {
         symbol.classList.add("legend-hazmat-swatch");
       } else if (type === "customZone") {
         symbol.classList.add("legend-custom-zone-swatch");
-        symbol.style.backgroundColor = definition.fill;
+        symbol.style.backgroundColor = customZoneFill(featureColor);
       } else {
         symbol.style.backgroundColor = definition.fill;
       }
@@ -909,7 +936,7 @@
       symbol.classList.add(
         type === "customLine" ? "legend-custom-line-swatch" : "legend-road-swatch"
       );
-      symbol.style.backgroundColor = definition.color;
+      symbol.style.backgroundColor = featureColor;
     } else if (type === "adjacentStreet") {
       symbol.classList.add("legend-adjacent-street-swatch");
     } else {
@@ -965,13 +992,14 @@
         var groups = new Map();
         matchingFeatures.forEach(function (feature) {
           var label = feature.label.trim() || FEATURE_DEFINITIONS[type].defaultLabel;
-          if (!groups.has(label)) {
-            groups.set(label, []);
+          var key = label + "\u0000" + feature.color;
+          if (!groups.has(key)) {
+            groups.set(key, { label: label, features: [] });
           }
-          groups.get(label).push(feature);
+          groups.get(key).features.push(feature);
         });
-        groups.forEach(function (group, label) {
-          appendLegendEntry(type, group, label);
+        groups.forEach(function (group) {
+          appendLegendEntry(type, group.features, group.label);
           shown += 1;
         });
         return;
@@ -1252,7 +1280,7 @@
 
     var mapBounds = mapElement.getBoundingClientRect();
     var viewportScale = getMapViewportScale();
-    var center = map.latLngToContainerPoint(feature.layer.getCenter());
+    var center = map.latLngToContainerPoint(feature.labelLatLng || feature.layer.getCenter());
     return {
       x: mapBounds.left + center.x * viewportScale,
       y: mapBounds.top + center.y * viewportScale
@@ -1308,10 +1336,11 @@
 
   function applyCustomLabelOffset(feature, label, adjustment) {
     var offset = feature.customLabelOffset;
-    if (!offset) {
+    if (!offset && !feature.labelLatLng) {
       label.classList.remove("user-positioned-label");
       return;
     }
+    offset = offset || { angleRad: 0, distancePx: 0 };
     adjustment = adjustment || { x: 0, y: 0 };
     label.classList.add("user-positioned-label");
     var vector = getCustomLabelVector(offset);
@@ -1415,6 +1444,24 @@
           suppressNextClick = false;
         }, 100);
         label.classList.remove("user-label-dragging");
+        if (FEATURE_DEFINITIONS[feature.type].geometry === "line") {
+          var labelBounds = label.getBoundingClientRect();
+          var mapBounds = mapElement.getBoundingClientRect();
+          feature.labelLatLng = map.containerPointToLatLng(L.point(
+            (labelBounds.left + labelBounds.width / 2 - mapBounds.left) /
+              dragState.viewportScale,
+            (labelBounds.top + labelBounds.height / 2 - mapBounds.top) /
+              dragState.viewportScale
+          ));
+          feature.customLabelOffset = null;
+          label.style.translate = "none";
+          var tooltip = feature.layer.getTooltip();
+          if (tooltip) {
+            tooltip.setLatLng(feature.labelLatLng);
+          }
+          label.classList.add("user-positioned-label");
+        }
+        scheduleAutosave();
         scheduleResolveLabelCollisions();
       }
       dragState = null;
@@ -1428,7 +1475,7 @@
       }
       var latlng = FEATURE_DEFINITIONS[feature.type].geometry === "point"
         ? feature.layer.getLatLng()
-        : feature.layer.getCenter();
+        : (feature.labelLatLng || feature.layer.getCenter());
       openFeatureEditor(feature, latlng);
     });
   }
@@ -1486,7 +1533,8 @@
         if (note) {
           entries.push({ feature: feature, label: note });
         }
-      } else if (FEATURE_DEFINITIONS[feature.type].geometry === "polygon") {
+      } else if (FEATURE_DEFINITIONS[feature.type].geometry === "polygon" ||
+          (FEATURE_DEFINITIONS[feature.type].geometry === "line" && feature.label)) {
         var tooltip = feature.layer.getTooltip();
         var label = tooltip && tooltip.getElement();
         if (label) {
@@ -1495,6 +1543,10 @@
       }
     });
     return entries;
+  }
+
+  function hasPinnedLabel(feature) {
+    return Boolean(feature.customLabelOffset || feature.labelLatLng);
   }
 
   function migrateLegacyLabelOffsets() {
@@ -1564,10 +1616,10 @@
     });
 
     var pinnedEntries = entries.filter(function (entry) {
-      return Boolean(entry.feature.customLabelOffset);
+      return hasPinnedLabel(entry.feature);
     });
     var autoEntries = entries.filter(function (entry) {
-      return !entry.feature.customLabelOffset;
+      return !hasPinnedLabel(entry.feature);
     });
     var placedLabels = new Set(pinnedEntries.map(function (entry) {
       return entry.label;
@@ -1890,6 +1942,11 @@
           interactive: false
         });
       }
+      if (FEATURE_DEFINITIONS[feature.type].geometry === "line") {
+        feature.layer.getTooltip().setLatLng(
+          feature.labelLatLng || feature.layer.getCenter()
+        );
+      }
     } else if (feature.layer.getTooltip()) {
       feature.layer.unbindTooltip();
     }
@@ -1900,7 +1957,28 @@
     layer.redraw();
   }
 
-  function featureStyle(type) {
+  function customZoneFill(color) {
+    if (color === FEATURE_DEFINITIONS.customZone.color) {
+      return FEATURE_DEFINITIONS.customZone.fill;
+    }
+    var hex = /^#([0-9a-f]{6})$/i.exec(color || "");
+    if (!hex) {
+      return FEATURE_DEFINITIONS.customZone.fill;
+    }
+    var value = parseInt(hex[1], 16);
+    var channels = [
+      (value >> 16) & 255,
+      (value >> 8) & 255,
+      value & 255
+    ].map(function (channel) {
+      return Math.round(channel + (255 - channel) * 0.55);
+    });
+    return "#" + channels.map(function (channel) {
+      return channel.toString(16).padStart(2, "0");
+    }).join("");
+  }
+
+  function featureStyle(type, feature) {
     var definition = FEATURE_DEFINITIONS[type];
     if (type === "hazmatArea") {
       return {
@@ -1913,10 +1991,10 @@
     }
     if (type === "customZone") {
       return {
-        color: definition.color,
-        weight: 3,
+        color: feature ? feature.color : definition.color,
+        weight: feature ? feature.weight : 3,
         dashArray: "2 5",
-        fillColor: definition.fill,
+        fillColor: customZoneFill(feature ? feature.color : definition.color),
         fillOpacity: 0.38
       };
     }
@@ -1930,8 +2008,8 @@
     }
     if (type === "customLine") {
       return {
-        color: definition.color,
-        weight: 5,
+        color: feature ? feature.color : definition.color,
+        weight: feature ? feature.weight : 4,
         lineCap: "round"
       };
     }
@@ -1962,9 +2040,9 @@
       });
     }
     if (definition.geometry === "polygon") {
-      return L.polygon(geometry, featureStyle(feature.type));
+      return L.polygon(geometry, featureStyle(feature.type, feature));
     }
-    return L.polyline(geometry, featureStyle(feature.type));
+    return L.polyline(geometry, featureStyle(feature.type, feature));
   }
 
   function updateFeaturePresentation(feature) {
@@ -2026,6 +2104,15 @@
           distancePx: Math.max(0, Math.min(10000, Number(properties.customLabelOffset.distancePx)))
         }
         : null,
+      labelLatLng: properties.labelLatLng &&
+        Number.isFinite(Number(properties.labelLatLng.lat)) &&
+        Number(properties.labelLatLng.lat) >= -90 &&
+        Number(properties.labelLatLng.lat) <= 90 &&
+        Number.isFinite(Number(properties.labelLatLng.lng)) &&
+        Number(properties.labelLatLng.lng) >= -180 &&
+        Number(properties.labelLatLng.lng) <= 180
+        ? L.latLng(Number(properties.labelLatLng.lat), Number(properties.labelLatLng.lng))
+        : null,
       legacyCustomLabelOffset: properties.customLabelOffset &&
         Number.isFinite(Number(properties.customLabelOffset.dx)) &&
         Number.isFinite(Number(properties.customLabelOffset.dy))
@@ -2038,6 +2125,16 @@
         ? normalizeTextSize(properties.textSize === undefined
           ? definition.defaultTextSize
           : properties.textSize)
+        : undefined,
+      color: type === "customZone" || type === "customLine"
+        ? (CUSTOM_COLORS.indexOf(properties.color) !== -1
+          ? properties.color
+          : definition.color)
+        : undefined,
+      weight: type === "customZone" || type === "customLine"
+        ? (type === "customLine" && [2, 4, 7].indexOf(Number(properties.weight)) !== -1
+          ? Number(properties.weight)
+          : (type === "customZone" ? 3 : 4))
         : undefined
     };
     feature.layer = createFeatureLayer(feature, geometry);
@@ -2049,18 +2146,7 @@
     if (definition.geometry === "polygon" || definition.geometry === "line") {
       feature.layer.on("tooltipopen", function (event) {
         var tooltipElement = event.tooltip && event.tooltip.getElement();
-        if (definition.geometry === "polygon") {
-          bindDraggableMapLabel(feature, tooltipElement);
-          return;
-        }
-        if (!tooltipElement || tooltipElement.dataset.featureEditorBound === "true") {
-          return;
-        }
-        tooltipElement.dataset.featureEditorBound = "true";
-        tooltipElement.addEventListener("click", function (clickEvent) {
-          L.DomEvent.stop(clickEvent);
-          openFeatureEditor(feature, feature.layer.getCenter());
-        });
+        bindDraggableMapLabel(feature, tooltipElement);
       });
     }
     bindFeatureLabel(feature);
@@ -2074,6 +2160,7 @@
     });
     if (definition.geometry === "point") {
       feature.layer.on("drag dragend", scheduleResolveLabelCollisions);
+      feature.layer.on("dragend", scheduleAutosave);
     }
     features.push(feature);
     updateMarkerCounters();
@@ -2085,6 +2172,14 @@
       triggerPlacementRipple(feature);
     }
     scheduleResolveLabelCollisions();
+    scheduleAutosave();
+    if (definition.geometry === "point" &&
+        type !== "adjacentStreet" &&
+        options.autoOpen !== false &&
+        !autoOpenedMarkerTypes.has(type)) {
+      autoOpenedMarkerTypes.add(type);
+      openFeatureEditor(feature, feature.layer.getLatLng());
+    }
     return feature;
   }
 
@@ -2120,6 +2215,7 @@
     updateMarkerCounters();
     renderLegend();
     scheduleResolveLabelCollisions();
+    scheduleAutosave();
   }
 
   function featureCoordinates(feature) {
@@ -2149,10 +2245,13 @@
       applyHazmatHatch(feature.layer);
     }
     if (feature.layer.getTooltip()) {
-      feature.layer.getTooltip().setLatLng(feature.layer.getCenter());
+      feature.layer.getTooltip().setLatLng(
+        feature.labelLatLng || feature.layer.getCenter()
+      );
     }
     updatePolygonLeaderLines();
     scheduleResolveLabelCollisions();
+    scheduleAutosave();
   }
 
   function showEditingVertices(feature) {
@@ -2453,8 +2552,9 @@
       ((definition.geometry === "point" &&
         feature.type !== "adjacentStreet" &&
         feature.note.trim()) ||
-       (definition.geometry === "polygon" && feature.label))
-    );
+     ((definition.geometry === "polygon" || definition.geometry === "line") &&
+      feature.label))
+    ) || Boolean(feature.labelLatLng && definition.geometry === "line");
     if (hasManuallyPositionedLabel) {
       var resetLabelPosition = document.createElement("button");
       resetLabelPosition.type = "button";
@@ -2464,8 +2564,14 @@
         event.stopPropagation();
         feature.customLabelOffset = null;
         feature.legacyCustomLabelOffset = null;
+        feature.labelLatLng = null;
+        var featureTooltip = feature.layer.getTooltip();
+        if (featureTooltip) {
+          featureTooltip.setLatLng(feature.layer.getCenter());
+        }
         updateFeaturePresentation(feature);
         updatePolygonLeaderLines();
+        scheduleAutosave();
       });
       content.appendChild(resetLabelPosition);
     }
@@ -2526,6 +2632,74 @@
       content.appendChild(textSizeField);
     }
 
+    if (feature.type === "customZone" || feature.type === "customLine") {
+      var colorField = document.createElement("div");
+      colorField.className = "feature-editor-field";
+      var colorTitle = document.createElement("span");
+      colorTitle.textContent = "Color";
+      var colorSwatches = document.createElement("div");
+      colorSwatches.className = "feature-color-swatches";
+      CUSTOM_COLORS.forEach(function (color) {
+        var swatch = document.createElement("button");
+        swatch.type = "button";
+        swatch.className = "feature-color-swatch";
+        swatch.style.backgroundColor = color;
+        swatch.setAttribute("aria-label", color);
+        swatch.setAttribute("aria-pressed", feature.color === color ? "true" : "false");
+        swatch.title = color;
+        swatch.addEventListener("click", function (event) {
+          event.stopPropagation();
+          feature.color = color;
+          feature.layer.setStyle(featureStyle(feature.type, feature));
+          colorSwatches.querySelectorAll(".feature-color-swatch").forEach(function (button) {
+            button.setAttribute(
+              "aria-pressed",
+              button === swatch ? "true" : "false"
+            );
+          });
+          renderLegend();
+          scheduleAutosave();
+        });
+        colorSwatches.appendChild(swatch);
+      });
+      colorField.appendChild(colorTitle);
+      colorField.appendChild(colorSwatches);
+      content.appendChild(colorField);
+    }
+
+    if (feature.type === "customLine") {
+      var thicknessField = document.createElement("div");
+      thicknessField.className = "feature-editor-field";
+      var thicknessTitle = document.createElement("span");
+      thicknessTitle.textContent = "Thickness";
+      var thicknessButtons = document.createElement("div");
+      thicknessButtons.className = "feature-thickness-buttons";
+      [
+        { label: "Thin", weight: 2 },
+        { label: "Normal", weight: 4 },
+        { label: "Bold", weight: 7 }
+      ].forEach(function (option) {
+        var button = document.createElement("button");
+        button.type = "button";
+        button.className = "feature-thickness-button";
+        button.textContent = option.label;
+        button.setAttribute("aria-pressed", feature.weight === option.weight ? "true" : "false");
+        button.addEventListener("click", function (event) {
+          event.stopPropagation();
+          feature.weight = option.weight;
+          feature.layer.setStyle({ weight: option.weight });
+          thicknessButtons.querySelectorAll(".feature-thickness-button").forEach(function (item) {
+            item.setAttribute("aria-pressed", item === button ? "true" : "false");
+          });
+          scheduleAutosave();
+        });
+        thicknessButtons.appendChild(button);
+      });
+      thicknessField.appendChild(thicknessTitle);
+      thicknessField.appendChild(thicknessButtons);
+      content.appendChild(thicknessField);
+    }
+
     if (feature.type === "flowArrow" || feature.type === "adjacentStreet") {
       var rotationLabel = document.createElement("label");
       rotationLabel.className = "feature-editor-field rotation-editor-field";
@@ -2558,16 +2732,25 @@
     if (definition.geometry === "polygon" || definition.geometry === "line") {
       showEditingVertices(feature);
     }
-    var popup = L.popup({
+    var popupOptions = {
       maxWidth: 285,
       minWidth: 275,
       autoPan: false
-    })
-      .setLatLng(latlng)
-      .setContent(content);
+    };
     resetEditorPopupOffset();
-    map.openPopup(popup);
-    var popupElement = popup.getElement();
+    var popupElement;
+    if (definition.geometry === "point") {
+      feature.layer.unbindPopup();
+      feature.layer.bindPopup(content, popupOptions);
+      feature.layer.openPopup();
+      popupElement = feature.layer.getPopup().getElement();
+    } else {
+      var popup = L.popup(popupOptions)
+        .setLatLng(latlng)
+        .setContent(content);
+      map.openPopup(popup);
+      popupElement = popup.getElement();
+    }
     enablePopupDragging(popupElement);
     positionPopupWithinMap(popupElement, latlng);
     if (textInput) {
@@ -2626,6 +2809,7 @@
       updateMarkerCounters();
       renderLegend();
       scheduleResolveLabelCollisions();
+      scheduleAutosave();
       actionStatus.textContent = "Cleared " + FEATURE_DEFINITIONS[type].label + " items from the map.";
     });
   });
@@ -2940,10 +3124,20 @@
     if (feature.type === "adjacentStreet") {
       data.textSize = normalizeTextSize(feature.textSize);
     }
+    if (feature.type === "customZone" || feature.type === "customLine") {
+      data.color = feature.color;
+      data.weight = feature.weight;
+    }
     if (feature.customLabelOffset) {
       data.customLabelOffset = {
         angleRad: feature.customLabelOffset.angleRad,
         distancePx: feature.customLabelOffset.distancePx
+      };
+    }
+    if (feature.labelLatLng) {
+      data.labelLatLng = {
+        lat: feature.labelLatLng.lat,
+        lng: feature.labelLatLng.lng
       };
     }
     if (definition.geometry === "point") {
@@ -2986,6 +3180,9 @@
         longitude: center.lng,
         zoom: map.getZoom(),
         bearing: map.getBearing(),
+        markerSize: Number(markerSizeInput.value),
+        locked: lockToggle.checked,
+        showSatellite: satelliteToggle.checked,
         showStreetRoadLabels: labelsToggle.checked
       },
       checklist: checklist,
@@ -3007,21 +3204,70 @@
     };
   }
 
+  function writeAutosave() {
+    try {
+      window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(collectProject()));
+    } catch (error) {
+      actionStatus.textContent = "Could not save browser autosave: " + error.message;
+    }
+  }
+
+  function scheduleAutosave() {
+    if (isApplyingProject) {
+      return;
+    }
+    window.clearTimeout(autoSaveTimer);
+    autoSaveTimer = window.setTimeout(writeAutosave, 350);
+  }
+
+  document.addEventListener("input", scheduleAutosave);
+  document.addEventListener("change", scheduleAutosave);
+  map.on("moveend zoomend", scheduleAutosave);
+
   document.getElementById("save-project").addEventListener("click", function () {
     var project = collectProject();
-    var blob = new Blob([JSON.stringify(project, null, 2)], { type: "application/json" });
+    var projectJson = JSON.stringify(project);
+    var encodedProject = btoa(unescape(encodeURIComponent(projectJson)));
+    var applicationUrl;
+    if (/^https?:$/.test(window.location.protocol) &&
+        window.location.hostname !== "localhost" &&
+        window.location.hostname !== "127.0.0.1") {
+      applicationUrl = window.location.origin + window.location.pathname;
+    } else {
+      applicationUrl = "https://kirkfordstonecreek.github.io/cers-sitemap-maker/";
+    }
+    var projectUrl = applicationUrl + "#map=" + encodedProject;
+    var safeProjectJson = projectJson
+      .replace(/</g, "\\u003c")
+      .replace(/\u2028/g, "\\u2028")
+      .replace(/\u2029/g, "\\u2029");
+    var safeApplicationUrl = JSON.stringify(applicationUrl).replace(/</g, "\\u003c");
+    var launcherHtml = "<!doctype html>\n" +
+      '<html lang="en"><head><meta charset="utf-8">' +
+      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">" +
+      "<title>CERS HMBP Site Map</title></head><body>" +
+      '<script id="cers-hmbp-project" type="application/json">' + safeProjectJson + "</script>" +
+      '<p>Your saved site map is opening. If it does not open automatically, ' +
+      '<a id="open-saved-map" href="' + projectUrl + '">open the saved map</a>.</p>' +
+      "<script>(function(){var state=document.getElementById('cers-hmbp-project').textContent;" +
+      "var target=" + safeApplicationUrl +
+      "+'#map='+btoa(unescape(encodeURIComponent(state)));" +
+      "document.getElementById('open-saved-map').href=target;" +
+      "window.location.replace(target);})();</script></body></html>";
+    var blob = new Blob([launcherHtml], { type: "text/html;charset=utf-8" });
     var url = URL.createObjectURL(blob);
     var link = document.createElement("a");
     link.href = url;
-    var facilityName = sanitizeFileName(titleInputs.facilityName.value) || "Facility";
-    link.download = facilityName + "-Site Map.json";
+    var facilityName = sanitizeFileName(titleInputs.facilityName.value)
+      .replace(/\s+/g, "_") || "CERS_HMBP";
+    link.download = facilityName + "_Site_Map.html";
     document.body.appendChild(link);
     link.click();
     link.remove();
     window.setTimeout(function () {
       URL.revokeObjectURL(url);
     }, 0);
-    actionStatus.textContent = "Project saved as a JSON file.";
+    actionStatus.textContent = "Project saved as an HTML launcher file.";
   });
 
   document.getElementById("load-project").addEventListener("click", function () {
@@ -3035,6 +3281,7 @@
       project.version === PROJECT_VERSION &&
       project.fields &&
       project.map &&
+      (project.map.showSatellite === undefined || typeof project.map.showSatellite === "boolean") &&
       Number.isFinite(Number(project.map.latitude)) &&
       Number(project.map.latitude) >= -90 &&
       Number(project.map.latitude) <= 90 &&
@@ -3043,6 +3290,11 @@
       Number(project.map.longitude) <= 180 &&
       Number.isFinite(Number(project.map.zoom)) &&
       Number.isFinite(Number(project.map.bearing)) &&
+      (project.map.markerSize === undefined ||
+        (Number.isFinite(Number(project.map.markerSize)) &&
+          Number(project.map.markerSize) >= 40 &&
+          Number(project.map.markerSize) <= 140)) &&
+      (project.map.locked === undefined || typeof project.map.locked === "boolean") &&
       project.checklist &&
       (project.notPresent === undefined ||
         (project.notPresent &&
@@ -3087,6 +3339,20 @@
          Number(feature.textSize) > 22)) {
       return false;
     }
+    if (feature.type === "customZone" || feature.type === "customLine") {
+      if (feature.color !== undefined &&
+          (typeof feature.color !== "string" ||
+           (CUSTOM_COLORS.indexOf(feature.color) === -1 &&
+            feature.color !== FEATURE_DEFINITIONS[feature.type].color))) {
+        return false;
+      }
+      if (feature.weight !== undefined &&
+          (!Number.isFinite(Number(feature.weight)) ||
+           (feature.type === "customLine" && [2, 4, 7].indexOf(Number(feature.weight)) === -1) ||
+           (feature.type === "customZone" && Number(feature.weight) !== 3))) {
+        return false;
+      }
+    }
     if (feature.customLabelOffset !== undefined) {
       var offset = feature.customLabelOffset;
       if (!offset || typeof offset !== "object" || Array.isArray(offset)) {
@@ -3112,6 +3378,21 @@
         return false;
       }
     }
+    if (feature.labelLatLng !== undefined) {
+      var labelPosition = feature.labelLatLng;
+      if (definition.geometry !== "line" ||
+          !labelPosition ||
+          typeof labelPosition !== "object" ||
+          Array.isArray(labelPosition) ||
+          !Number.isFinite(Number(labelPosition.lat)) ||
+          Number(labelPosition.lat) < -90 ||
+          Number(labelPosition.lat) > 90 ||
+          !Number.isFinite(Number(labelPosition.lng)) ||
+          Number(labelPosition.lng) < -180 ||
+          Number(labelPosition.lng) > 180) {
+        return false;
+      }
+    }
     if (definition.geometry === "point") {
       return isValidCoordinate(feature.latlng);
     }
@@ -3131,7 +3412,99 @@
         return L.latLng(Number(coordinate[0]), Number(coordinate[1]));
       });
     }
-    return addFeature(featureData.type, geometry, featureData, { reminder: false });
+    return addFeature(featureData.type, geometry, featureData, {
+      reminder: false,
+      autoOpen: false
+    });
+  }
+
+  function validateProjectContents(project) {
+    if (!isValidProject(project)) {
+      throw new Error("This file is not a supported CERS HMBP Site Map Maker project.");
+    }
+    var savedFeatures = (project.features || [])
+      .concat(project.customZones || [], project.customLines || []);
+    if (!savedFeatures.every(isValidFeatureData) ||
+        !(project.customZones || []).every(function (feature) {
+          return feature.type === "customZone";
+        }) ||
+        !(project.customLines || []).every(function (feature) {
+          return feature.type === "customLine";
+        })) {
+      throw new Error("The project contains an invalid map element.");
+    }
+    return savedFeatures;
+  }
+
+  function applyProject(project) {
+    var savedFeatures = validateProjectContents(project);
+    window.clearTimeout(autoSaveTimer);
+    isApplyingProject = true;
+    try {
+      setMapLocked(false);
+      Object.keys(titleInputs).forEach(function (key) {
+        if (typeof project.fields[key] === "string") {
+          titleInputs[key].value = key === "cersId"
+            ? sanitizeCersId(project.fields[key])
+            : project.fields[key];
+        }
+      });
+      if (facilityValidationAttempted) {
+        updateFacilityValidationState();
+      }
+
+      var latitude = Number(project.map.latitude);
+      var longitude = Number(project.map.longitude);
+      var zoom = Math.max(0, Math.min(21, Number(project.map.zoom)));
+      map.setView([latitude, longitude], zoom);
+      updateBearing(project.map.bearing);
+      setMarkerSize(project.map.markerSize === undefined ? 75 : project.map.markerSize);
+      satelliteToggle.checked = project.map.showSatellite !== false;
+      satelliteToggle.dispatchEvent(new Event("change"));
+      labelsToggle.checked = project.map.showStreetRoadLabels === true;
+      labelsToggle.dispatchEvent(new Event("change"));
+
+      if (drawMode) {
+        cancelDrawing("");
+      }
+      if (streetPlacementMode) {
+        setStreetPlacementMode(false);
+      }
+      clearEditingVertices();
+      features.forEach(function (feature) {
+        map.removeLayer(feature.layer);
+      });
+      features = [];
+      savedFeatures.forEach(function (feature) {
+        if (feature.type !== "adjacentStreet" &&
+            FEATURE_DEFINITIONS[feature.type].geometry === "point") {
+          autoOpenedMarkerTypes.add(feature.type);
+        }
+      });
+      NOT_PRESENT_ITEMS.forEach(function (key) {
+        notPresent[key] = Boolean(project.notPresent && project.notPresent[key] === true);
+      });
+      savedFeatures.forEach(restoreFeature);
+      syncChecklistFromFeatures();
+      syncMapFeatures();
+      lockToggle.checked = project.map.locked === true;
+      setMapLocked(lockToggle.checked);
+    } finally {
+      isApplyingProject = false;
+    }
+    writeAutosave();
+  }
+
+  function extractProjectFromFile(contents, fileName) {
+    if (/\.html?$/i.test(fileName) || /^\s*</.test(contents)) {
+      var parsedDocument = new DOMParser().parseFromString(contents, "text/html");
+      var projectScript = parsedDocument.getElementById("cers-hmbp-project");
+      if (!projectScript) {
+        throw new Error("This HTML file does not contain a saved CERS HMBP site map.");
+      }
+      return JSON.parse(projectScript.textContent);
+    }
+    return JSON.parse(contents);
   }
 
   projectFileInput.addEventListener("change", function () {
@@ -3143,57 +3516,7 @@
     var reader = new FileReader();
     reader.addEventListener("load", function () {
       try {
-        var project = JSON.parse(String(reader.result));
-        if (!isValidProject(project)) {
-          throw new Error("This file is not a supported CERS HMBP Site Map Maker project.");
-        }
-        var savedFeatures = (project.features || [])
-          .concat(project.customZones || [], project.customLines || []);
-        if (!savedFeatures.every(isValidFeatureData) ||
-            !(project.customZones || []).every(function (feature) {
-              return feature.type === "customZone";
-            }) ||
-            !(project.customLines || []).every(function (feature) {
-              return feature.type === "customLine";
-            })) {
-          throw new Error("The project contains an invalid map element.");
-        }
-
-        Object.keys(titleInputs).forEach(function (key) {
-          if (typeof project.fields[key] === "string") {
-            titleInputs[key].value = key === "cersId"
-              ? sanitizeCersId(project.fields[key])
-              : project.fields[key];
-          }
-        });
-        if (facilityValidationAttempted) {
-          updateFacilityValidationState();
-        }
-
-        var latitude = Number(project.map.latitude);
-        var longitude = Number(project.map.longitude);
-        var zoom = Math.max(0, Math.min(21, Number(project.map.zoom)));
-        map.setView([latitude, longitude], zoom);
-        updateBearing(project.map.bearing);
-        labelsToggle.checked = project.map.showStreetRoadLabels === true;
-        labelsToggle.dispatchEvent(new Event("change"));
-
-        if (drawMode) {
-          cancelDrawing("");
-        }
-        if (streetPlacementMode) {
-          setStreetPlacementMode(false);
-        }
-        clearEditingVertices();
-        features.forEach(function (feature) {
-          map.removeLayer(feature.layer);
-        });
-        features = [];
-        NOT_PRESENT_ITEMS.forEach(function (key) {
-          notPresent[key] = Boolean(project.notPresent && project.notPresent[key] === true);
-        });
-        savedFeatures.forEach(restoreFeature);
-        syncMapFeatures();
+        applyProject(extractProjectFromFile(String(reader.result), file.name));
         actionStatus.textContent = "Project loaded successfully.";
       } catch (error) {
         actionStatus.textContent = "Could not load project: " + error.message;
@@ -3205,6 +3528,99 @@
     reader.readAsText(file);
     projectFileInput.value = "";
   });
+
+  function clearMapAndForm() {
+    if (!window.confirm("Clear the map and all project fields? This also removes the browser autosave.")) {
+      return;
+    }
+    window.clearTimeout(autoSaveTimer);
+    isApplyingProject = true;
+    try {
+      setMapLocked(false);
+      if (drawMode) {
+        cancelDrawing("");
+      }
+      if (streetPlacementMode) {
+        setStreetPlacementMode(false);
+      }
+      clearEditingVertices();
+      map.closePopup();
+      addressSearch.value = "";
+      clearAddressResults();
+      addressStatus.textContent =
+        "Search a California address to center the map and fill Facility Address.";
+      features.forEach(function (feature) {
+        map.removeLayer(feature.layer);
+      });
+      features = [];
+      map.setView(DEFAULT_CENTER, DEFAULT_ZOOM);
+      updateBearing(0);
+      setMarkerSize(75);
+      titleInputs.facilityName.value = "";
+      titleInputs.cersId.value = "";
+      titleInputs.facilityAddress.value = "";
+      titleInputs.mapDate.value = "";
+      titleInputs.preparer.value = "";
+      facilityValidationAttempted = false;
+      facilityValidationBanner.hidden = true;
+      [titleInputs.facilityName, titleInputs.cersId, titleInputs.facilityAddress]
+        .forEach(function (input) {
+          input.classList.remove("validation-error");
+          input.removeAttribute("aria-invalid");
+        });
+      NOT_PRESENT_ITEMS.forEach(function (key) {
+        notPresent[key] = false;
+      });
+      checklistInputs.forEach(function (input) {
+        input.checked = false;
+      });
+      satelliteToggle.checked = true;
+      satelliteToggle.dispatchEvent(new Event("change"));
+      labelsToggle.checked = false;
+      labelsToggle.dispatchEvent(new Event("change"));
+      lockToggle.checked = false;
+      setMapLocked(false);
+      syncChecklistFromFeatures();
+      syncMapFeatures();
+      window.localStorage.removeItem(AUTOSAVE_KEY);
+      actionStatus.textContent = "Map and browser autosave cleared.";
+    } catch (error) {
+      actionStatus.textContent = "Could not clear the map: " + error.message;
+    } finally {
+      isApplyingProject = false;
+      window.clearTimeout(autoSaveTimer);
+    }
+  }
+
+  document.getElementById("clear-map").addEventListener("click", clearMapAndForm);
+
+  function restoreStartupProject() {
+    var hash = window.location.hash;
+    if (hash.indexOf("#map=") === 0) {
+      try {
+        var hashProject = JSON.parse(decodeURIComponent(escape(atob(hash.slice(5)))));
+        applyProject(hashProject);
+        window.history.replaceState(
+          null,
+          "",
+          window.location.pathname + window.location.search
+        );
+        actionStatus.textContent = "Project opened from the saved map link.";
+      } catch (error) {
+        actionStatus.textContent = "Could not open saved map link: " + error.message;
+      }
+      return;
+    }
+    try {
+      var savedProject = window.localStorage.getItem(AUTOSAVE_KEY);
+      if (savedProject) {
+        applyProject(JSON.parse(savedProject));
+        actionStatus.textContent = "Browser autosave restored.";
+      }
+    } catch (error) {
+      actionStatus.textContent = "Could not restore browser autosave: " + error.message;
+    }
+  }
 
   function getMissingChecklistItems() {
     var required = [];
@@ -3312,8 +3728,8 @@
     });
 
   function getSnapshotTileEntries() {
-    var layers = [imageryLayer];
-    if (map.hasLayer(labelLayer)) {
+    var layers = satelliteToggle.checked ? [imageryLayer] : [];
+    if (satelliteToggle.checked && map.hasLayer(labelLayer)) {
       layers.push(labelLayer);
     }
     return layers.reduce(function (entries, layer, layerIndex) {
@@ -3889,7 +4305,7 @@
     context.setTransform(1, 0, 0, 1, 0, 0);
     context.clearRect(0, 0, mapSnapshotCanvas.width, mapSnapshotCanvas.height);
     context.scale(2, 2);
-    context.fillStyle = "#dde3e7";
+    context.fillStyle = satelliteToggle.checked ? "#dde3e7" : "#ffffff";
     context.fillRect(0, 0, width, height);
 
     var mapBounds = mapElement.getBoundingClientRect();
@@ -4091,6 +4507,13 @@
     exportPortraitPdf();
   });
 
+  document.getElementById("export-anyway").addEventListener("click", function () {
+    pendingComplianceMissing = null;
+    complianceDialog.close();
+    exportPortraitPdf();
+  });
+
   updateBearing(0);
   syncMapFeatures();
+  restoreStartupProject();
 }());
