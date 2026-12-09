@@ -621,7 +621,7 @@
       shape: "hexagon"
     },
     flowArrow: {
-      label: "Drain Flow Arrow",
+      label: "Arrow",
       geometry: "point",
       color: "#126e69",
       shape: "arrow"
@@ -912,10 +912,10 @@
 
   function appendLegendEntry(type, matchingFeatures, labelText) {
     var definition = FEATURE_DEFINITIONS[type];
-    var customFeature = (type === "customZone" || type === "customLine")
+    var customFeature = (type === "customZone" || type === "customLine" || type === "flowArrow")
       ? matchingFeatures[0]
       : null;
-    var featureColor = customFeature ? customFeature.color : definition.color;
+    var featureColor = (customFeature && customFeature.color) || definition.color;
     var count = matchingFeatures.length;
     var entry = document.createElement("div");
     entry.className = "legend-entry";
@@ -941,7 +941,7 @@
       symbol.classList.add("legend-adjacent-street-swatch");
     } else {
       symbol.classList.add("legend-point-swatch");
-      symbol.style.backgroundColor = definition.color;
+      symbol.style.backgroundColor = featureColor;
       symbol.textContent = definition.code || (type === "flowArrow" ? "↑" : "");
     }
     var label = document.createElement("span");
@@ -988,11 +988,13 @@
       if (!matchingFeatures.length) {
         return;
       }
-      if (type === "customZone" || type === "customLine") {
+      if (type === "customZone" || type === "customLine" || type === "flowArrow") {
         var groups = new Map();
         matchingFeatures.forEach(function (feature) {
-          var label = feature.label.trim() || FEATURE_DEFINITIONS[type].defaultLabel;
-          var key = label + "\u0000" + feature.color;
+          var rawLabel = type === "flowArrow" ? feature.note.trim() : feature.label.trim();
+          var label = rawLabel || FEATURE_DEFINITIONS[type].defaultLabel || FEATURE_DEFINITIONS[type].label;
+          var color = feature.color || FEATURE_DEFINITIONS[type].color;
+          var key = label + "\u0000" + color;
           if (!groups.has(key)) {
             groups.set(key, { label: label, features: [] });
           }
@@ -1035,12 +1037,13 @@
     });
   }
 
-  function markerSvg(type, size) {
+  function markerSvg(type, size, color) {
     var definition = FEATURE_DEFINITIONS[type];
     var sizeStyle = ' style="width:' + size + 'px;height:' + size + 'px"';
     if (type === "flowArrow") {
+      var arrowColor = color || definition.color;
       return '<svg class="svg-flow-arrow"' + sizeStyle + ' viewBox="0 0 40 40" aria-hidden="true">' +
-        '<path d="M20 3 35 20 26 20 26 36 14 36 14 20 5 20Z" fill="#126e69" stroke="#142a39" stroke-width="3" stroke-linejoin="round"/>' +
+        '<path d="M20 3 35 20 26 20 26 36 14 36 14 20 5 20Z" fill="' + arrowColor + '" stroke="#142a39" stroke-width="3" stroke-linejoin="round"/>' +
         '</svg>';
     }
 
@@ -1086,7 +1089,7 @@
     var hasNote = feature.note.trim().length > 0;
     var badge = '<span class="marker-icon-badge" style="width:' + badgeSize +
       'px;height:' + badgeSize + 'px;margin-left:' + (-badgeSize / 2) + 'px">' +
-      markerSvg(feature.type, badgeSize) + "</span>";
+      markerSvg(feature.type, badgeSize, feature.color) + "</span>";
     var iconContent = feature.type === "flowArrow"
       ? '<span class="map-rotatable-content arrow-rotatable-content" style="width:' +
         badgeSize + 'px;height:' + badgeSize + 'px;margin-left:' + (-badgeSize / 2) +
@@ -2126,7 +2129,7 @@
           ? definition.defaultTextSize
           : properties.textSize)
         : undefined,
-      color: type === "customZone" || type === "customLine"
+      color: type === "customZone" || type === "customLine" || type === "flowArrow"
         ? (CUSTOM_COLORS.indexOf(properties.color) !== -1
           ? properties.color
           : definition.color)
@@ -2632,7 +2635,7 @@
       content.appendChild(textSizeField);
     }
 
-    if (feature.type === "customZone" || feature.type === "customLine") {
+    if (feature.type === "customZone" || feature.type === "customLine" || feature.type === "flowArrow") {
       var colorField = document.createElement("div");
       colorField.className = "feature-editor-field";
       var colorTitle = document.createElement("span");
@@ -2650,7 +2653,11 @@
         swatch.addEventListener("click", function (event) {
           event.stopPropagation();
           feature.color = color;
-          feature.layer.setStyle(featureStyle(feature.type, feature));
+          if (FEATURE_DEFINITIONS[feature.type].geometry === "point") {
+            updateFeaturePresentation(feature);
+          } else {
+            feature.layer.setStyle(featureStyle(feature.type, feature));
+          }
           colorSwatches.querySelectorAll(".feature-color-swatch").forEach(function (button) {
             button.setAttribute(
               "aria-pressed",
@@ -3124,9 +3131,11 @@
     if (feature.type === "adjacentStreet") {
       data.textSize = normalizeTextSize(feature.textSize);
     }
-    if (feature.type === "customZone" || feature.type === "customLine") {
+    if (feature.type === "customZone" || feature.type === "customLine" || feature.type === "flowArrow") {
       data.color = feature.color;
-      data.weight = feature.weight;
+      if (feature.weight !== undefined) {
+        data.weight = feature.weight;
+      }
     }
     if (feature.customLabelOffset) {
       data.customLabelOffset = {
@@ -3339,7 +3348,7 @@
          Number(feature.textSize) > 22)) {
       return false;
     }
-    if (feature.type === "customZone" || feature.type === "customLine") {
+    if (feature.type === "customZone" || feature.type === "customLine" || feature.type === "flowArrow") {
       if (feature.color !== undefined &&
           (typeof feature.color !== "string" ||
            (CUSTOM_COLORS.indexOf(feature.color) === -1 &&
@@ -3529,10 +3538,39 @@
     projectFileInput.value = "";
   });
 
-  function clearMapAndForm() {
-    if (!window.confirm("Clear the map and all project fields? This also removes the browser autosave.")) {
+  var clearConfirmDialog = document.createElement("dialog");
+  clearConfirmDialog.className = "compliance-dialog";
+  clearConfirmDialog.setAttribute("aria-labelledby", "clear-confirm-heading");
+  clearConfirmDialog.innerHTML =
+    '<h2 id="clear-confirm-heading">Clear Map</h2>' +
+    "<p>Are you sure you want to delete your map and start fresh?</p>" +
+    '<div class="compliance-dialog-actions">' +
+      '<button type="button" class="secondary-button" data-clear-choice="no">No</button>' +
+      '<button type="button" class="primary-button" data-clear-choice="yes">Yes</button>' +
+    "</div>";
+  document.body.appendChild(clearConfirmDialog);
+
+  clearConfirmDialog.addEventListener("click", function (event) {
+    var button = event.target.closest("[data-clear-choice]");
+    if (!button) {
       return;
     }
+    var confirmed = button.getAttribute("data-clear-choice") === "yes";
+    clearConfirmDialog.close();
+    if (confirmed) {
+      executeClearMapAndForm();
+    }
+  });
+
+  function clearMapAndForm() {
+    clearConfirmDialog.showModal();
+    var noButton = clearConfirmDialog.querySelector('[data-clear-choice="no"]');
+    if (noButton) {
+      noButton.focus({ preventScroll: true });
+    }
+  }
+
+  function executeClearMapAndForm() {
     window.clearTimeout(autoSaveTimer);
     isApplyingProject = true;
     try {
@@ -4188,7 +4226,7 @@
     context.scale(size / 40, size / 40);
     context.translate(-20, -20);
     traceSnapshotMarkerShape(context, feature.type);
-    context.fillStyle = definition.color;
+    context.fillStyle = feature.color || definition.color;
     context.fill();
     context.lineWidth = 3;
     context.strokeStyle = "#142a39";
